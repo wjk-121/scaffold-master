@@ -133,22 +133,32 @@
 }
 
 /* ── 悬停名片 ───────────────────────────────────────────────── */
-.hovercard-trigger { display: inline-flex; min-width: 0; }
+.hovercard-trigger { display: inline-flex; flex: none; border-radius: 50%; cursor: help; }
+.has-full-text { cursor: help; }
+/* 宽度给屏幕两侧各留 12px。长邮箱和连续编码允许换行，保留用户复制原文的能力。 */
 .hovercard {
   position: fixed;
-  z-index: 150;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
   padding: 14px;
   border-radius: var(--r-md);
   font-size: 12.5px;
   color: var(--ink);
   pointer-events: auto;
 }
+.hovercard[aria-hidden] { pointer-events: none; }
+/* 一句话提示更紧凑，长备注在 320px 内折行，保留用户原有换行。 */
+.hovercard.is-text { max-width: min(320px, 100vw - 24px); padding: 7px 11px; border-radius: var(--r-sm); white-space: pre-wrap; }
 .hc-head { display: flex; align-items: center; gap: 11px; }
+.hc-head > div { min-width: 0; }
 .hc-name { font-size: 14px; font-weight: 680; letter-spacing: -.01em; }
 .hc-sub { font-size: 11.5px; color: var(--ink-soft); }
-.hc-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.hc-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .hc-rows dt { font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-faint); }
-.hc-rows dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hc-rows dd { margin: 0; min-width: 0; }
 
 /* ── 涟漪 / 共享元素 ────────────────────────────────────────── */
 .btn-primary, .btn-danger { position: relative; isolation: isolate; }
@@ -181,7 +191,9 @@
 .cat-5 { --cat-bg: var(--cat-5-bg); --cat-ink: var(--cat-5-ink); }
 
 /* ── 趋势图 ─────────────────────────────────────────────────── */
-.trend { position: relative; width: 100%; touch-action: pan-y; }
+/* 图表允许手指上下滚动页面，读数本身不接收点击，避免挡住下一次取点。 */
+.trend, .bars { position: relative; width: 100%; touch-action: pan-y pinch-zoom; }
+.chart-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); pointer-events: none; }
 .trend svg { display: block; overflow: visible; }
 .trend.tone-blue { --trend-ink: var(--blue); }
 .trend.tone-ink { --trend-ink: var(--ink); }
@@ -209,7 +221,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 128px;
+  min-width: min(128px, 100%);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  z-index: 1;
   padding: 9px 12px;
   border-radius: var(--r-sm);
   font-size: 12px;
@@ -251,9 +266,11 @@
   box-shadow: 0 6px 18px rgba(130, 221, 45, .32);
 }
 .bar-failed { position: absolute; inset: 0 0 auto 0; background: var(--red); opacity: .78; }
+/* 最高值放在网格为它预留的 22px 里，窄屏也让数字与单位保持在同一行。 */
 .bar-readout {
   position: absolute;
-  top: 0;
+  bottom: calc(100% + 3px);
+  white-space: nowrap;
   left: 50%;
   translate: -50% 0;
   font-family: var(--font-mono);
@@ -262,7 +279,7 @@
   color: var(--ink);
 }
 .bars-labels { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
-.bars-labels span { text-align: center; font-family: var(--font-mono); font-size: 10px; color: var(--ink-faint); }
+.bars-labels span { text-align: center; font-family: var(--font-mono); font-size: 10px; color: var(--ink-faint); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .bars-labels span.is-highlight { color: var(--leaf-text); font-weight: 700; }
 
 /* ── 刻度环 ─────────────────────────────────────────────────── */
@@ -348,17 +365,10 @@
   z-index: 3;
 }
 .swim-tip {
-  position: absolute;
-  z-index: 5;
   display: flex;
   flex-direction: column;
   gap: 3px;
-  min-width: 168px;
-  padding: 10px 12px;
-  border-radius: var(--r-sm);
   font-size: 12px;
-  translate: -50% calc(-100% - 8px);
-  pointer-events: none;
 }
 .swim-tip-row { display: flex; justify-content: space-between; gap: 12px; color: var(--ink-soft); }
 .swim-tip-row b { color: var(--ink); }
@@ -786,7 +796,8 @@
 .rg-node.is-dot .rg-dot { width: 10px; height: 10px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--cat-ink, var(--blue)) 12%, transparent); }
 .rg-node.is-dot .rg-body { gap: 6px; }
 .rg-node.is-dot .rg-text { position: absolute; left: 16px; top: 50%; translate: 0 -50%; padding: 3px 8px; border-radius: var(--r-xs); background: var(--float-bg); box-shadow: var(--float-inset), var(--e2); opacity: 0; pointer-events: none; transition: opacity .2s; backdrop-filter: blur(12px); }
-.rg-node.is-dot:hover .rg-text, .rg-node.is-dot:focus-visible .rg-text, .rg-node.is-dot.is-active .rg-text { opacity: 1; }
+/* 圆点停留和聚焦时由全局层显示说明，选中后才常驻标签，避免出现两个相同气泡。 */
+.rg-node.is-dot.is-active .rg-text { opacity: 1; }
 .rg-node.is-dot.is-active .rg-dot { background: var(--cat-ink, var(--blue)); }
 
 /* hub：能力岛卡 */

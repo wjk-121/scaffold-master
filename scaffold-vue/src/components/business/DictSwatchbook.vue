@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from '@/directives/hint'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import Tag from '@/components/ui/Tag.vue'
@@ -137,13 +138,13 @@ const sorted = computed(() => props.types)
               role="radio"
               :aria-checked="toneOf(i.tone) === tone.value"
               :aria-label="tone.label"
-              :title="tone.label"
+              v-hint.action="tone.label"
               :disabled="!canEdit"
               :class="['swatch-tone', `tone-${tone.value}`, { 'is-on': toneOf(i.tone) === tone.value }]"
               @click="patch(t, i, { tone: tone.value }, $event.currentTarget)"
             />
           </span>
-          <button type="button" :class="['swatch-def', { 'is-on': i.def }]" :disabled="!canEdit || i.def" :aria-pressed="i.def" :title="i.def ? '默认项' : '设为默认项'" @click="patch(t, i, { def: true }, $event.currentTarget)">
+          <button type="button" :class="['swatch-def', { 'is-on': i.def }]" :disabled="!canEdit || i.def" :aria-pressed="i.def" v-hint.action="'设为默认项'" @click="patch(t, i, { def: true }, $event.currentTarget)">
             <Icon name="check" :size="12" />{{ i.def ? '默认' : '设为默认' }}
           </button>
           <Switch :model-value="i.status === 1" :disabled="!canEdit" :label="i.status === 1 ? '启用' : '停用'" @update:model-value="patch(t, i, { status: $event ? 1 : 0 }, null)" />

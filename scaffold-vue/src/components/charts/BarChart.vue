@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
 import { gsap, motionSkipped, EASE } from '@/composables/motion'
+import { useChartCursor } from '@/composables/chartCursor'
+import ChartReadout from './ChartReadout.vue'
 
 /* 柱状图：柱子从基线生长（结 Crystallize），highlight 柱用斜线填充表示「当前」。
    失败部分叠在柱顶，红色细段。悬停显示准星与读数。 */
@@ -18,8 +20,27 @@ const props = withDefaults(defineProps<{
   unit: '',
 })
 
+const box = ref<HTMLElement | null>(null)
 const bars = ref<HTMLElement | null>(null)
-const hover = ref<number | null>(null)
+const pointLabel = (index: number) => props.labels[index] || `第 ${index + 1} 项`
+const { hover, read, cursorAttrs } = useChartCursor(
+  box, () => props.values.length, () => '柱状图',
+  i => `${pointLabel(i)}，总计 ${props.values[i]}${props.unit}`
+    + (props.failed[i] != null ? `，失败 ${props.failed[i]}${props.unit}` : ''),
+)
+
+// 直接按真实柱位对齐，不猜测网格间距。柱高用未缩放尺寸，入场动画不会把读数带偏。
+const point = ref<{ x: number; y: number } | null>(null)
+watchPostEffect(() => {
+  // 数据刷新可能只改变柱高，不改变柱子的数量，等本次高度更新后再量一次。
+  if (hover.value === null || props.values[hover.value] == null) {
+    point.value = null
+    return
+  }
+  const slot = bars.value?.children[hover.value] as HTMLElement | undefined
+  const col = slot?.querySelector<HTMLElement>('.bar-col')
+  point.value = slot && col ? { x: slot.offsetLeft + slot.offsetWidth / 2, y: slot.offsetTop + col.offsetTop } : null
+})
 const max = computed(() => Math.max(1, ...props.values))
 const peakIndex = computed(() => props.values.indexOf(Math.max(...props.values)))
 
@@ -39,15 +60,17 @@ onBeforeUnmount(() => gsap.killTweensOf(bars.value?.querySelectorAll('.bar-col')
 </script>
 
 <template>
-  <div class="bars" :style="{ height: `${height}px` }" @pointerleave="hover = null">
-    <div ref="bars" class="bars-plot" role="img" :aria-label="`柱状图，最高 ${Math.max(0, ...values)}${unit}`">
+  <div ref="box" class="bars" :style="{ height: `${height}px` }" v-bind="cursorAttrs">
+    <span v-if="!values.length" class="chart-empty">暂无数据</span>
+    <div ref="bars" class="bars-plot" v-show="values.length" aria-hidden="true">
       <div
         v-for="(v, i) in values"
         :key="i"
         :class="['bar-slot', { 'is-hover': hover === i }]"
-        @pointerenter="hover = i"
+        @pointermove="event => { if (event.pointerType === 'mouse') read(i) }"
+        @click="read(i)"
       >
-        <span v-if="hover === i || (hover === null && i === peakIndex && v > 0)" class="bar-readout tnum">{{ v }}{{ unit }}</span>
+        <span v-if="hover === null && i === peakIndex && v > 0" class="bar-readout tnum">{{ v }}{{ unit }}</span>
         <div
           :class="['bar-col', { 'is-highlight': i === highlight }]"
           :style="{ height: `${Math.max(v ? 4 : 2, (v / max) * 100)}%` }"
@@ -56,8 +79,17 @@ onBeforeUnmount(() => gsap.killTweensOf(bars.value?.querySelectorAll('.bar-col')
         </div>
       </div>
     </div>
-    <div class="bars-labels">
-      <span v-for="(l, i) in labels" :key="i" :class="{ 'is-highlight': i === highlight }">{{ l }}</span>
+    <div class="bars-labels" aria-hidden="true">
+      <span v-for="(_, i) in values" :key="i" :class="{ 'is-highlight': i === highlight }" @click="read(i)"
+        @pointermove="event => { if (event.pointerType === 'mouse') read(i) }">{{ pointLabel(i) }}</span>
     </div>
+    <!-- 共用读数开始，只有接口给出失败数时才展示该行 -->
+    <ChartReadout
+      v-if="hover !== null && point"
+      :x="point.x" :y="point.y" :label="pointLabel(hover)"
+      primary-label="总计" :value="values[hover]" :unit="unit"
+      secondary-label="失败" :secondary="failed[hover]"
+    />
+    <!-- 共用读数结束 -->
   </div>
 </template>

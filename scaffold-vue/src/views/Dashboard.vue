@@ -182,7 +182,7 @@ onMounted(() => {
           <div class="hero-figure">
             <Metric :value="summary ? loginTotal : null" unit="次" size="xl" />
             <div class="hero-delta">
-              <DeltaPill :value="loginDelta" :fresh="loginFresh" label="较上一等长周期" />
+              <DeltaPill :value="loginDelta" :fresh="loginFresh" :label="RANGE_TEXT[range] + '与此前相同时长相比'" />
               <span class="faint">较上一周期</span>
             </div>
             <dl class="hero-readouts">

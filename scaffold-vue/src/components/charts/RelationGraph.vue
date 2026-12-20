@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
+import { vHint } from '@/directives/hint'
 import { bezierAt, createFrameLoop, motionSkipped, spring, springOf, type SpringState } from '@/composables/motion'
 import { useViewportPan } from '@/composables/viewport'
 import { paintDial, paintDot, paintHorizon, paintNetwork, paintOrb, paintOrbit, paintPillar, paintPulse, paintRipple, paintThread, readStagePalette, type NetworkData, type StagePalette } from '@/composables/neural'
@@ -458,7 +459,7 @@ const nodeClass = (n: GraphNode) => [
         :style="n.size ? { '--size': `${n.size}px` } : undefined"
         :aria-pressed="n.interactive === false ? undefined : n.id === activeId"
         :aria-label="n.interactive === false ? undefined : [n.label, n.sub, n.count !== undefined ? String(n.count) : ''].filter(Boolean).join('，')"
-        :title="n.kind === 'dot' ? (n.title ?? n.label) : n.title"
+        v-hint.action="n.kind === 'dot' && n.id !== activeId ? (n.title || n.label) : n.title"
         :tabindex="n.interactive === false || 'ghost' in n ? -1 : 0"
         @click="n.interactive !== false && !('ghost' in n) && emit('select', nodeById.get(n.id)!)"
         @pointerenter="hoverId = n.interactive === false ? null : n.id"
@@ -485,8 +486,8 @@ const nodeClass = (n: GraphNode) => [
     <div class="rg-corner is-tr">
       <slot name="tr" />
       <div v-if="isStage" class="rg-tools" role="toolbar" aria-label="动效控制">
-        <button type="button" title="重播开场" @click="replay"><Icon name="refresh" :size="13" />重播</button>
-        <button type="button" :aria-pressed="paused" :title="paused ? '继续动效' : '暂停动效'" @click="paused = !paused"><Icon :name="paused ? 'play' : 'pause'" :size="13" />{{ paused ? '继续' : '暂停' }}</button>
+        <button type="button" v-hint.action="'重播开场'" @click="replay"><Icon name="refresh" :size="13" />重播</button>
+        <button type="button" :aria-pressed="paused" v-hint.action="paused ? '继续动效' : '暂停动效'" @click="paused = !paused"><Icon :name="paused ? 'play' : 'pause'" :size="13" />{{ paused ? '继续' : '暂停' }}</button>
       </div>
     </div>
     <div class="rg-corner is-bl"><slot name="bl" /></div>

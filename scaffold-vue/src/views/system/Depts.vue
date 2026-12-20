@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from '@/directives/hint'
 import { computed, reactive, ref, watch } from 'vue'
 import { Avatar, Field, Segmented, SpecPlate, StatusTag, Switch, TextInput, type Column } from '@/components/ui'
 import { DeptSelect, DictSelect, FormDialog, ListPage, PermissionButton, UserSelect } from '@/components/business'
@@ -211,8 +212,8 @@ async function remove(row: Dept) {
             <ul class="org-members">
               <li v-for="u in members" :key="u.id">
                 <Avatar :name="u.nickname" :size="26" />
-                <span class="ellipsis">{{ u.nickname }}</span>
-                <span class="faint ellipsis">{{ u.postName || u.roleName || '' }}</span>
+                <span v-hint.overflow class="ellipsis">{{ u.nickname }}</span>
+                <span v-hint.overflow class="faint ellipsis">{{ u.postName || u.roleName || '' }}</span>
               </li>
               <li v-if="!members.length" class="faint">暂无成员</li>
             </ul>

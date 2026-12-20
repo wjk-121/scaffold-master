@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from '@/directives/hint'
 import { reactive, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { DataTable, Drawer, Field, Segmented, Select, StatusTag, Switch, Tag, TextInput, type Column } from '@/components/ui'
@@ -238,7 +239,7 @@ async function removeData(row: DataRow) {
     </template>
     <template #cell-dictType="{ row }"><span class="code-chip">{{ row.dictType }}</span></template>
     <template #cell-status="{ row }"><StatusTag :status="row.status" /></template>
-    <template #cell-remark="{ row }"><span class="muted">{{ row.remark || '—' }}</span></template>
+    <template #cell-remark="{ row }"><span v-hint.overflow class="cell-text muted">{{ row.remark || '—' }}</span></template>
     <template #cell-createTime="{ row }"><span class="tnum soft">{{ row.createTime }}</span></template>
     <template #cell-actions="{ row }">
       <div class="row-actions">

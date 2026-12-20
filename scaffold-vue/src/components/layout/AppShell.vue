@@ -81,7 +81,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="stage">
     <div ref="frame" :class="['app-frame', frameClass]">
-      <Sidebar @navigate="mobileOpen = false" />
+      <Sidebar :collapsed="frameClass['is-collapsed']" @navigate="mobileOpen = false" />
       <div v-if="mobile && mobileOpen" class="rail-scrim" aria-hidden="true" @click="mobileOpen = false" />
       <div :class="['workspace', { 'is-scrolled': scrolled }]">
         <Topbar

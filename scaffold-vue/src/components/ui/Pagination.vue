@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
 import Select from './Select.vue'
+import { vHint } from '@/directives/hint'
 
 const props = withDefaults(defineProps<{
   total: number
@@ -44,7 +45,7 @@ function go(value: number) {
       <div style="width: 112px; margin-right: 6px">
         <Select :model-value="pageSize" :options="sizeOptions" @update:model-value="emit('update:pageSize', Number($event))" />
       </div>
-      <button type="button" class="pg-btn" :disabled="page <= 1" aria-label="上一页" @click="go(page - 1)">
+      <button v-hint.action="'上一页'" type="button" class="pg-btn" :disabled="page <= 1" aria-label="上一页" @click="go(page - 1)">
         <Icon name="chevronLeft" :size="15" />
       </button>
       <template v-for="(n, i) in nums" :key="n === '…' ? `d${i}` : n">
@@ -57,7 +58,7 @@ function go(value: number) {
           @click="go(n)"
         >{{ n }}</button>
       </template>
-      <button type="button" class="pg-btn" :disabled="page >= pages" aria-label="下一页" @click="go(page + 1)">
+      <button v-hint.action="'下一页'" type="button" class="pg-btn" :disabled="page >= pages" aria-label="下一页" @click="go(page + 1)">
         <Icon name="chevronRight" :size="15" />
       </button>
     </div>

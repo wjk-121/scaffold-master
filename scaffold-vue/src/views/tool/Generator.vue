@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from '@/directives/hint'
 import { ref } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { Button, Checkbox, Field, Modal, Tag, TextInput, type Column } from '@/components/ui'
@@ -123,7 +124,7 @@ async function generate(row: TableRow) {
         <span class="row-ico m-groove"><Icon name="database" :size="16" /></span>
         <div style="min-width: 0">
           <div class="cell-title mono" style="font-size: 12.5px">{{ row.tableName }}</div>
-          <div class="cell-sub ellipsis">{{ row.tableComment || '未填写表说明' }}</div>
+          <div v-hint.overflow class="cell-sub ellipsis" style="max-width: 280px">{{ row.tableComment || '未填写表说明' }}</div>
         </div>
       </div>
     </template>
@@ -158,7 +159,7 @@ async function generate(row: TableRow) {
         >
           <Checkbox :model-value="picked.includes(c.tableName)" :disabled="c.imported" @update:model-value="togglePick(c.tableName)" />
           <span class="mono" style="font-size: 12.5px">{{ c.tableName }}</span>
-          <span class="muted ellipsis" style="flex: 1">{{ c.tableComment || '未填写表说明' }}</span>
+          <span v-hint.overflow class="muted ellipsis" style="flex: 1">{{ c.tableComment || '未填写表说明' }}</span>
           <Tag v-if="c.imported">已导入</Tag>
         </div>
         <div v-if="!importLoading && !candidates.length" class="select-empty" style="padding: 28px">没有可导入的表</div>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { inject, nextTick, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
+import { vHint } from '@/directives/hint'
 
 const props = withDefaults(defineProps<{
   modelValue?: string | number | null
@@ -109,6 +110,7 @@ defineExpose({ focus: () => el.value?.focus() })
     <!-- 输入区域结束 -->
     <!-- 密码显隐和清空开始，按钮不触发表单提交 -->
     <button v-if="type === 'password' && !multiline" class="input-clear input-eye" type="button"
+      v-hint.action="revealed ? '隐藏密码' : '显示密码'"
       :disabled="disabled" :aria-label="revealed ? '隐藏密码' : '显示密码'" :aria-pressed="revealed"
       @mousedown.prevent @click.prevent="toggleVisible">
       <Icon :name="revealed ? 'eyeOff' : 'eye'" :size="17" />
@@ -117,6 +119,7 @@ defineExpose({ focus: () => el.value?.focus() })
       v-if="clearable && !readonly && modelValue !== '' && modelValue !== null && modelValue !== undefined && !disabled"
       type="button"
       class="input-clear"
+      v-hint.action="'清空'"
       aria-label="清空"
       @click="clear"
     >

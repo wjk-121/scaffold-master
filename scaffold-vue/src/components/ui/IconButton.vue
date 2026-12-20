@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Icon from '@/components/Icon.vue'
+import { vHint } from '@/directives/hint'
 
 withDefaults(defineProps<{
   name: string
@@ -18,7 +19,7 @@ withDefaults(defineProps<{
   <button
     type="button"
     :class="['icon-btn', bordered && 'is-bordered', danger && 'is-danger', small && 'icon-btn-sm']"
-    :title="label"
+    v-hint.action="label"
     :aria-label="label"
     :disabled="disabled"
   >

@@ -4,6 +4,7 @@ import Icon from '@/components/Icon.vue'
 import Checkbox from './Checkbox.vue'
 import EmptyState from './EmptyState.vue'
 import { revealRows } from '@/composables/motion'
+import { vHint } from '@/directives/hint'
 
 export interface Column {
   key: string
@@ -157,16 +158,20 @@ defineExpose({ expandAll, collapseAll })
               <span v-if="tree && ci === 0" class="tree-cell" :style="{ paddingLeft: `${item.depth * 20}px` }">
                 <button
                   type="button"
+                  v-hint.action="item.hasChildren ? (expanded.has(item.row[rowKey]) ? '收起' : '展开') : undefined"
                   :class="['tree-toggle', !item.hasChildren && 'is-leaf', expanded.has(item.row[rowKey]) && 'is-open']"
                   :aria-label="expanded.has(item.row[rowKey]) ? '收起' : '展开'"
                   :aria-expanded="item.hasChildren ? expanded.has(item.row[rowKey]) : undefined"
                   :tabindex="item.hasChildren ? 0 : -1"
                   @click.stop="toggleExpand(item.row[rowKey])"
                 ><Icon name="chevronRight" :size="14" /></button>
-                <slot :name="`cell-${col.key}`" :row="item.row" :depth="item.depth">{{ item.row[col.key] }}</slot>
+                <slot :name="`cell-${col.key}`" :row="item.row" :depth="item.depth">
+                  <span v-hint.overflow class="cell-text">{{ item.row[col.key] ?? '—' }}</span>
+                </slot>
               </span>
               <slot v-else-if="$slots[`cell-${col.key}`]" :name="`cell-${col.key}`" :row="item.row" :depth="item.depth" />
-              <span v-else class="cell-text" :title="String(item.row[col.key] ?? '')">{{ item.row[col.key] ?? '—' }}</span>
+              <!-- 默认列只提示实际被截断的文字，自定义列由页面决定哪些信息可以展开。 -->
+              <span v-else v-hint.overflow class="cell-text">{{ item.row[col.key] ?? '—' }}</span>
             </td>
           </tr>
         </template>

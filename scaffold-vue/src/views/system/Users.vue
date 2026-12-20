@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from '@/directives/hint'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { pathOf } from '@/composables/auth'
@@ -326,7 +327,7 @@ async function batchRemove(ids: (string | number)[]) {
       >
         <template #card="{ item }">
           <div class="ucard-head">
-            <HoverCard>
+            <HoverCard :label="`查看${item.nickname}的名片`">
               <Avatar :name="item.nickname" :size="32" />
               <template #card>
                 <div class="hc-head">
@@ -345,8 +346,8 @@ async function batchRemove(ids: (string | number)[]) {
               </template>
             </HoverCard>
             <div style="min-width: 0">
-              <div class="ucard-name ellipsis">{{ item.nickname }}</div>
-              <div class="ucard-sub ellipsis">@{{ item.username }} · {{ groupBy === 'dept' ? (item.postName || '未设岗位') : (item.deptName || '未分配部门') }}</div>
+              <div v-hint.overflow class="ucard-name ellipsis">{{ item.nickname }}</div>
+              <div v-hint.overflow class="ucard-sub ellipsis">@{{ item.username }} · {{ groupBy === 'dept' ? (item.postName || '未设岗位') : (item.deptName || '未分配部门') }}</div>
             </div>
           </div>
           <div class="ucard-tags">
@@ -382,7 +383,7 @@ async function batchRemove(ids: (string | number)[]) {
 
     <template #cell-nickname="{ row }">
       <div class="cell-main">
-        <HoverCard>
+        <HoverCard :label="`查看${row.nickname}的名片`">
           <Avatar :name="row.nickname" :size="32" />
           <template #card>
             <div class="hc-head">
@@ -401,7 +402,7 @@ async function batchRemove(ids: (string | number)[]) {
           </template>
         </HoverCard>
         <div style="min-width: 0">
-          <div class="cell-title ellipsis">{{ row.nickname }}</div>
+          <div v-hint.overflow class="cell-title ellipsis">{{ row.nickname }}</div>
           <div class="cell-sub">@{{ row.username }}</div>
         </div>
       </div>

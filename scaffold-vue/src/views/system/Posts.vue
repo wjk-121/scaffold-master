@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from '@/directives/hint'
 import { reactive, ref, watch } from 'vue'
 import { Field, Segmented, StatusTag, Switch, TextInput, type Column } from '@/components/ui'
 import { DictSelect, FormDialog, ListPage, PermissionButton } from '@/components/business'
@@ -150,7 +151,7 @@ async function batchRemove(ids: (string | number)[]) {
     <template #cell-userCount="{ row }"><span class="tnum">{{ row.userCount }}</span></template>
     <template #cell-sort="{ row }"><span class="tnum soft">{{ row.sort }}</span></template>
     <template #cell-status="{ row }"><StatusTag :status="row.status" /></template>
-    <template #cell-remark="{ row }"><span class="muted">{{ row.remark || '—' }}</span></template>
+    <template #cell-remark="{ row }"><span v-hint.overflow class="cell-text muted">{{ row.remark || '—' }}</span></template>
     <template #cell-actions="{ row }">
       <div class="row-actions">
         <PermissionButton perm="system:post:edit" icon-only icon="edit" label="编辑" @click="openEdit(row)" />

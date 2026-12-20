@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Ruler from '@/components/ui/Ruler.vue'
+import HoverCard from '@/components/ui/HoverCard.vue'
+import { vHint } from '@/directives/hint'
 import { gsap, motionSkipped, EASE } from '@/composables/motion'
 import type { TimelineBlock } from '@/api'
 
@@ -31,9 +33,6 @@ const emit = defineEmits<{ (e: 'select', payload: { lane: SwimlaneLane; block: T
 const DAY = 86400
 const MIN_WIDTH = 0.5 // 百分比：单次操作也要看得见
 const plot = ref<HTMLElement | null>(null)
-const tip = ref<HTMLElement | null>(null)
-const hover = ref<{ lane: SwimlaneLane; block: TimelineBlock } | null>(null)
-const tipPos = ref({ x: 0, y: 0 })
 const now = ref<number | null>(props.nowSec)
 const shownLanes = computed(() => props.lanes.slice(0, props.maxLanes))
 const hiddenCount = computed(() => Math.max(0, props.lanes.length - props.maxLanes))
@@ -77,14 +76,6 @@ function blockStyle(block: TimelineBlock) {
   return { left: `${Math.min(left, 100 - width)}%`, width: `${width}%` }
 }
 
-function onEnter(event: PointerEvent, lane: SwimlaneLane, block: TimelineBlock) {
-  hover.value = { lane, block }
-  const box = plot.value?.getBoundingClientRect()
-  const target = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  if (!box) return
-  tipPos.value = { x: target.left - box.left + target.width / 2, y: target.top - box.top }
-}
-
 /* 现在线：对齐到整分钟后每 60s 推进 */
 let timer = 0
 function tick() {
@@ -112,39 +103,42 @@ onBeforeUnmount(() => window.clearInterval(timer))
 <template>
   <div :class="['swimlane', { 'is-compact': compact }]">
     <div class="swim-head">
-      <button type="button" class="swim-corner swim-zoom" :aria-pressed="full" :title="full ? '聚焦到有操作的时段' : '查看全天 00:00–24:00'" @click="full = !full">{{ full ? '全天' : '聚焦' }}</button>
+      <button type="button" class="swim-corner swim-zoom" :aria-pressed="full" v-hint.action="full ? '聚焦到有操作的时段' : '查看全天 00:00–24:00'" @click="full = !full">{{ full ? '全天' : '聚焦' }}</button>
       <Ruler :labels="labels" :marker="now === null ? null : frac(now)" :marker-label="compact ? undefined : nowLabel" :minor="compact ? 6 : 3" />
     </div>
-    <div ref="plot" class="swim-body" @pointerleave="hover = null">
+    <div ref="plot" class="swim-body">
       <div class="swim-grid" :style="{ '--swim-cols': cols }" aria-hidden="true" />
       <div v-for="(lane, li) in shownLanes" :key="lane.module" :class="['swim-lane', `cat-${(li % 5) + 1}`]">
         <div class="swim-label">
-          <span class="swim-name">{{ lane.module }}</span>
+          <span v-hint.overflow class="swim-name">{{ lane.module }}</span>
           <span class="swim-count tnum">{{ lane.count }} 次</span>
         </div>
         <div class="swim-track">
-          <button
+          <!-- 时间块开始，轻点沿用筛选操作，长按只看该时间段的明细 -->
+          <HoverCard
             v-for="(b, bi) in lane.blocks"
             :key="bi"
-            type="button"
+            action placement="top" :width="188" :delay="120"
             :class="['lane-block', { 'is-failed': b.failed > 0, 'is-slow': b.maxCost >= slowMs }]"
             :style="blockStyle(b)"
-            :aria-label="`${lane.module} ${fmt(b.startSec)}–${fmt(b.endSec)}，${b.count} 次${b.failed ? `，失败 ${b.failed}` : ''}`"
-            @pointerenter="onEnter($event, lane, b)"
-            @focus="onEnter($event as unknown as PointerEvent, lane, b)"
-            @blur="hover = null"
+            :label="`${lane.module} ${fmt(b.startSec)}–${fmt(b.endSec)}，${b.count} 次${b.failed ? `，失败 ${b.failed}` : ''}`"
             @click="emit('select', { lane, block: b })"
-          ><span v-if="!compact && b.count > 1" class="lane-block-count tnum">{{ b.count }}</span></button>
+          >
+            <span v-if="!compact && b.count > 1" class="lane-block-count tnum">{{ b.count }}</span>
+            <template #card>
+              <div class="swim-tip">
+                <span class="eyebrow">{{ lane.module }}</span>
+                <b class="tnum">{{ fmt(b.startSec) }} – {{ fmt(b.endSec) }}</b>
+                <span class="swim-tip-row"><span>操作</span><b class="tnum">{{ b.count }} 次</b></span>
+                <span class="swim-tip-row"><span>失败</span><b :class="['tnum', { 'is-red': b.failed }]">{{ b.failed }}</b></span>
+                <span class="swim-tip-row"><span>最大耗时</span><b class="tnum">{{ b.maxCost }} ms</b></span>
+              </div>
+            </template>
+          </HoverCard>
+          <!-- 时间块结束 -->
         </div>
       </div>
       <div v-if="now !== null" class="swim-now" :style="{ left: `calc(var(--swim-label-w) + (100% - var(--swim-label-w)) * ${frac(now)})` }" aria-hidden="true" />
-      <div v-if="hover" ref="tip" class="swim-tip m-float" :style="{ left: `${tipPos.x}px`, top: `${tipPos.y}px` }">
-        <span class="eyebrow">{{ hover.lane.module }}</span>
-        <b class="tnum">{{ fmt(hover.block.startSec) }} – {{ fmt(hover.block.endSec) }}</b>
-        <span class="swim-tip-row"><span>操作</span><b class="tnum">{{ hover.block.count }} 次</b></span>
-        <span class="swim-tip-row"><span>失败</span><b :class="['tnum', { 'is-red': hover.block.failed }]">{{ hover.block.failed }}</b></span>
-        <span class="swim-tip-row"><span>最大耗时</span><b class="tnum">{{ hover.block.maxCost }} ms</b></span>
-      </div>
       <p v-if="hiddenCount" class="swim-more faint">另有 {{ hiddenCount }} 个模块未显示</p>
     </div>
   </div>

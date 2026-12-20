@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vHint } from '@/directives/hint'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '@/components/Icon.vue'
@@ -301,7 +302,7 @@ async function remove(row: ConfigRow) {
     <template #cell-key="{ row }"><span class="code-chip">{{ row.key }}</span></template>
     <template #cell-value="{ row }"><span class="mono ellipsis" style="display: inline-block; max-width: 220px">{{ row.value }}</span></template>
     <template #cell-builtin="{ row }"><Tag :tone="row.builtin ? 'info' : 'neutral'">{{ row.builtin ? '系统内置' : '自定义' }}</Tag></template>
-    <template #cell-remark="{ row }"><span class="muted">{{ row.remark || '—' }}</span></template>
+    <template #cell-remark="{ row }"><span v-hint.overflow class="cell-text muted">{{ row.remark || '—' }}</span></template>
     <template #cell-actions="{ row }">
       <div class="row-actions">
         <PermissionButton perm="system:config:edit" icon-only icon="edit" label="编辑" @click="openEdit(row)" />

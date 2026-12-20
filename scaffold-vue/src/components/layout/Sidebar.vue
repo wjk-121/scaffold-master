@@ -6,8 +6,11 @@ import { navGroups } from '@/composables/auth'
 import { appearance } from '@/composables/appearance'
 import { slideThumb } from '@/composables/motion'
 import { APP } from '@/data'
+import { vHint } from '@/directives/hint'
 
 const emit = defineEmits<{ (e: 'navigate'): void }>()
+// 手机抽屉始终显示文字，只有桌面真正收成图标列才需要额外的菜单说明。
+defineProps<{ collapsed?: boolean }>()
 
 const route = useRoute()
 const router = useRouter()
@@ -59,7 +62,8 @@ watch(() => [navGroups.value, appearance.railCollapsed], () => nextTick(() => sy
             type="button"
             :class="['nav-item', item.key === activeKey && 'is-active']"
             :aria-current="item.key === activeKey ? 'page' : undefined"
-            :title="appearance.railCollapsed ? item.label : undefined"
+            v-hint.action.right="collapsed ? item.label : undefined"
+            :aria-label="item.label"
             @click="go(item.path)"
           >
             <Icon class="nav-ico" :name="item.icon" :size="18" />

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import ChartReadout from './ChartReadout.vue'
+import { useChartCursor } from '@/composables/chartCursor'
 import { drawPath, gsap, motionSkipped, EASE } from '@/composables/motion'
 
 /* 纯 SVG 趋势图：按容器真实宽度计算路径，线宽不被拉伸。
@@ -32,9 +34,14 @@ const props = withDefaults(defineProps<{
 const box = ref<HTMLElement | null>(null)
 const line = ref<SVGPathElement | null>(null)
 const area = ref<SVGPathElement | null>(null)
-const tip = ref<HTMLElement | null>(null)
 const width = ref(600)
-const hover = ref<number | null>(null)
+// 缺少标签时保留点序号，辅助序列少一项时跳过该项，避免把缺失值读作零。
+const pointLabel = (index: number) => props.labels[index] || `第 ${index + 1} 项`
+const { hover, read, cursorAttrs } = useChartCursor(
+  box, () => props.values.length, () => props.primaryLabel + '趋势图',
+  i => `${pointLabel(i)}，${props.primaryLabel} ${props.values[i]}${props.unit}`
+    + (props.secondary?.[i] != null ? `，${props.secondaryLabel} ${props.secondary[i]}${props.unit}` : ''),
+)
 const uid = Math.random().toString(36).slice(2, 8)
 const PAD = { top: 18, right: 14, bottom: 28, left: 38 }
 
@@ -57,7 +64,7 @@ const xAt = (i: number, n: number) => PAD.left + (n <= 1 ? innerW.value / 2 : (i
 const yAt = (v: number) => PAD.top + innerH.value - (v / scale.value.max) * innerH.value
 
 const target = computed(() => props.values.map((v, i) => ({ x: xAt(i, props.values.length), y: yAt(v) })))
-const target2 = computed(() => (props.secondary ?? []).map((v, i) => ({ x: xAt(i, props.secondary!.length), y: yAt(v) })))
+const target2 = computed(() => (props.secondary ?? []).slice(0, props.values.length).map((v, i) => ({ x: xAt(i, props.values.length), y: yAt(v) })))
 
 /* 正在绘制的点列：形变期间由补间推进，静止时等于 target */
 type Pt = { x: number; y: number }
@@ -130,11 +137,13 @@ const ticks = computed(() => {
   return list
 })
 const xLabels = computed(() => {
-  const n = props.labels.length
+  const n = props.values.length
   const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(innerW.value / 70))))
-  return props.labels.map((label, i) => ({ label, i })).filter(({ i }) => i % step === 0 || i === n - 1)
+  return props.labels.slice(0, n).map((label, i) => ({ label, i }))
+    .filter(({ i }) => i === 0 || i === n - 1 || (i % step === 0 && n - 1 - i >= step))
 })
-const showAllDots = computed(() => props.dots && props.values.length <= 12)
+// 只有一个点时无法形成折线，即使密集图平时隐藏圆点，也要让这条记录可见。
+const showAllDots = computed(() => props.values.length === 1 || (props.dots && props.values.length <= 12))
 const sparse = computed(() => props.values.length > 6 && props.values.filter(v => v > 0).length <= 3 && props.values.some(v => v > 0))
 const stems = computed(() => target.value.map((p, i) => ({ ...p, i, v: props.values[i], v2: props.secondary?.[i] ?? 0, y2: props.secondary ? yAt(props.secondary[i] ?? 0) : 0 })))
 const bandRect = computed(() => {
@@ -145,36 +154,14 @@ const bandRect = computed(() => {
   return { x: Math.min(x1, x2), w: Math.max(2, Math.abs(x2 - x1)) }
 })
 
-/* ── 准星读数：quickTo 平滑跟随（跟随类保持 power3.out） ── */
-let tipX: ((v: number) => void) | null = null
-let tipY: ((v: number) => void) | null = null
-function onMove(event: PointerEvent) {
+// 鼠标移动和触屏点按都按横坐标取最近的点。单点图直接读第一项，手指滑动仍可滚页。
+function onMove(event: MouseEvent) {
+  if (event.type === 'pointermove' && (event as PointerEvent).pointerType !== 'mouse') return
   const rect = box.value?.getBoundingClientRect()
-  const pts = target.value
-  if (!rect || !pts.length) return
-  const x = event.clientX - rect.left
-  let nearest = 0
-  pts.forEach((p, i) => { if (Math.abs(p.x - x) < Math.abs(pts[nearest].x - x)) nearest = i })
-  const first = hover.value === null
-  hover.value = nearest
-  nextTick(() => {
-    if (!tip.value) return
-    const tw = tip.value.offsetWidth
-    const tx = Math.min(Math.max(pts[nearest].x - tw / 2, 0), width.value - tw)
-    const ty = Math.max(pts[nearest].y - tip.value.offsetHeight - 14, 0)
-    if (first || !tipX || !tipY || motionSkipped()) {
-      gsap.set(tip.value, { x: tx, y: ty })
-      tipX = gsap.quickTo(tip.value, 'x', { duration: 0.32, ease: 'power3.out' })
-      tipY = gsap.quickTo(tip.value, 'y', { duration: 0.32, ease: 'power3.out' })
-    } else {
-      tipX(tx)
-      tipY(ty)
-    }
-  })
-}
-function onLeave() {
-  hover.value = null
-  tipX = tipY = null
+  if (!rect?.width || !props.values.length) return
+  const x = (event.clientX - rect.left) * width.value / rect.width
+  const ratio = Math.max(0, Math.min(1, (x - PAD.left) / innerW.value))
+  read(Math.round(ratio * (props.values.length - 1)))
 }
 
 let observer: ResizeObserver | null = null
@@ -192,7 +179,7 @@ onBeforeUnmount(() => {
   morph?.kill()
 })
 
-watch(() => [props.values, props.secondary], morphTo, { immediate: true })
+watch(() => [props.values, props.secondary], morphTo, { immediate: true, deep: true })
 </script>
 
 <template>
@@ -200,10 +187,12 @@ watch(() => [props.values, props.secondary], morphTo, { immediate: true })
     ref="box"
     :class="['trend', `tone-${tone}`]"
     :style="{ height: `${height}px` }"
+    v-bind="cursorAttrs"
     @pointermove="onMove"
-    @pointerleave="onLeave"
+    @click="onMove"
   >
-    <svg :width="width" :height="height" role="img" :aria-label="`趋势图，峰值 ${Math.max(0, ...values)}${unit}`">
+    <span v-if="!values.length" class="chart-empty">暂无数据</span>
+    <svg v-show="values.length" :width="width" :height="height" aria-hidden="true">
       <defs>
         <linearGradient :id="`tg-${uid}`" x1="0" x2="0" y1="0" y2="1">
           <stop offset="0%" class="trend-stop" stop-opacity=".2" />
@@ -250,10 +239,13 @@ watch(() => [props.values, props.secondary], morphTo, { immediate: true })
         <circle class="trend-dot" :cx="target[hover].x" :cy="target[hover].y" r="4.5" />
       </g>
     </svg>
-    <div v-if="hover !== null && target[hover]" ref="tip" class="trend-tip m-float">
-      <span class="eyebrow">{{ labels[hover] }}</span>
-      <span class="trend-tip-row"><i class="tip-key is-primary" />{{ primaryLabel }}<b class="tnum">{{ values[hover] }}{{ unit }}</b></span>
-      <span v-if="secondary?.length" class="trend-tip-row"><i class="tip-key is-secondary" />{{ secondaryLabel }}<b class="tnum">{{ secondary[hover] }}{{ unit }}</b></span>
-    </div>
+    <!-- 共用读数开始，准星坐标和文字跟随同一项 -->
+    <ChartReadout
+      v-if="hover !== null && target[hover]"
+      :x="target[hover].x" :y="target[hover].y" :label="pointLabel(hover)"
+      :primary-label="primaryLabel" :value="values[hover]" :unit="unit"
+      :secondary-label="secondaryLabel" :secondary="secondary?.[hover]"
+    />
+    <!-- 共用读数结束 -->
   </div>
 </template>

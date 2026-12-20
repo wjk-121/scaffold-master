@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { dismissInspection, inspect } from '@/composables/inspection'
 import { gsap, EASE, motionSkipped } from '@/composables/motion'
 import { buildHeatGrid, type HeatCell, type HeatGridCell } from '@/utils/heatmap'
 
@@ -14,6 +15,17 @@ const DAYS = ['周一', '周二', '周三', '周四', '周五', '周六', '周�
 const data = computed(() => buildHeatGrid(props.cells))
 const hover = ref<HeatGridCell | null>(null)
 const root = ref<HTMLElement | null>(null)
+
+// 168 格共用一个 Tab 入口，方向键在格子里移动，下一次 Tab 能直接离开整张图。
+const activeCell = ref('0-0')
+const clear = () => dismissInspection(root.value)
+function read(cell: HeatGridCell) {
+  if (!root.value) return
+  inspect(root.value, () => { hover.value = null })
+  hover.value = cell
+}
+watch(data, clear)
+onBeforeUnmount(clear)
 
 function play() {
   if (!root.value || motionSkipped()) return
@@ -38,7 +50,9 @@ const label = (c: HeatGridCell) => `${DAYS[c.dow]} ${String(c.hour).padStart(2, 
 </script>
 
 <template>
-  <div ref="root" class="heat" :class="{ 'is-loading': loading }" @pointerleave="hover = null">
+  <div ref="root" class="heat" :class="{ 'is-loading': loading }"
+    @pointerleave="event => { if (event.pointerType === 'mouse') clear() }"
+    @focusout="event => { if (!root?.contains(event.relatedTarget as Node | null)) clear() }">
     <div class="heat-hours" aria-hidden="true">
       <span v-for="h in 24" :key="h" :class="{ 'is-on': hover?.hour === h - 1 }">{{ (h - 1) % 3 === 0 ? String(h - 1).padStart(2, '0') : '' }}</span>
     </div>
@@ -49,10 +63,12 @@ const label = (c: HeatGridCell) => `${DAYS[c.dow]} ${String(c.hour).padStart(2, 
         :key="cell.hour"
         type="button"
         :data-cell="`${cell.dow}-${cell.hour}`"
+        :tabindex="activeCell === `${cell.dow}-${cell.hour}` ? 0 : -1"
         :class="['heat-cell', `lv-${cell.level}`, { 'is-risky': cell.risky, 'is-cross': hover && (hover.dow === cell.dow || hover.hour === cell.hour), 'is-hover': hover === cell }]"
         :aria-label="label(cell)"
-        @pointerenter="hover = cell"
-        @focus="hover = cell"
+        @pointerenter="event => { if (event.pointerType === 'mouse') read(cell) }"
+        @focus="activeCell = `${cell.dow}-${cell.hour}`; read(cell)"
+        @click="read(cell)"
         @keydown="onKey($event, cell)"
       />
     </div>
