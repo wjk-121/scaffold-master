@@ -1,32 +1,40 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import Button from '@/components/ui/Button.vue'
 import Field from '@/components/ui/Field.vue'
 import TextInput from '@/components/ui/TextInput.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
-import { ApiError, authApi, portalApi } from '@/api'
+import { portalApi } from '@/api'
+import PasswordField from '@/components/ui/PasswordField.vue'
+import Segmented from '@/components/ui/Segmented.vue'
+import { appearance, type ThemeMode } from '@/composables/appearance'
+import { useAccess, type AccessMode } from '@/composables/access'
 import NeuralNet from '@/components/NeuralNet.vue'
-import { login } from '@/composables/auth'
 import { EASE, afterTwoFrames, gsap, motionSkipped, prefersReducedMotion, trackGlow } from '@/composables/motion'
-import { required, validate } from '@/utils/validate'
 import { APP } from '@/data'
 
 const router = useRouter()
 const route = useRoute()
 
-const form = reactive({ username: '', password: '', captcha: '' })
-const errors = ref<Partial<Record<keyof typeof form, string>>>({})
-const remember = ref(true)
-const submitting = ref(false)
-const formError = ref('')
-const captchaCode = ref('')
-const captchaUuid = ref('')
-const captchaLoading = ref(false)
 const root = ref<HTMLElement | null>(null)
 const card = ref<HTMLElement | null>(null)
 const succeeded = ref(false)
+const { form, mode, stage, preview, captcha, submitting, sending, busy, remember, remaining, isSetup, isBark,
+  serverError, barkAvailable, captchaLoading, switchMode, error, checkState, refreshCaptcha, sendCode, submit } = useAccess(card, enterShell)
+const methods: { label: string; value: AccessMode }[] = [{ label: '密码登录', value: 'password' }, { label: 'Bark 验证码', value: 'bark' }]
+const themes: { label: string; value: ThemeMode }[] = [
+  { label: '明亮', value: 'light' }, { label: '暗黑', value: 'dark' }, { label: '跟随系统', value: 'auto' },
+]
+// 只有本机开发模式提供预览入口。切换场景重新加载页面，清空上个场景的输入。
+const canPreview = import.meta.env.DEV && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+const previews = [
+  { key: 'login', label: '登录' },
+  { key: 'setup', label: '首次设置' },
+  { key: 'waiting', label: '等待页' },
+]
+const titles = { loading: '检查系统状态', offline: '暂时无法连接', waiting: '等待主机设置', setup: '创建超级管理员', login: '欢迎回来' }
 
 /* ── 左侧仪表：实时时钟（秒针刻度逐格推进）与服务健康 ── */
 const now = ref(new Date())
@@ -54,10 +62,25 @@ async function probeHealth() {
 }
 
 /* ── 登录卡随指针轻倾（≤ 4°），离开回正；只在可悬停设备上启用 ── */
+// 减少动效开启时立即回正，即使用户刚刚正在移动鼠标也不保持斜角。
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+function onMotionChange() {
+  if (!card.value || !reducedMotion.matches) return
+  gsap.killTweensOf(card.value, 'rotationX,rotationY')
+  gsap.set(card.value, { rotationX: 0, rotationY: 0 })
+}
 let tiltX: ((v: number) => void) | null = null
 let tiltY: ((v: number) => void) | null = null
+// 只有光标在文字编辑区内才暂停。主题按钮、登录方式、勾选框保留键盘焦点也能继续倾斜。
+function editingText() {
+  const active = document.activeElement
+  return active instanceof HTMLElement && card.value?.contains(active) &&
+    (active.matches('input:not([type="checkbox"]):not([type="radio"]), textarea') || active.isContentEditable)
+}
 function onTilt(event: PointerEvent) {
   if (!card.value || !tiltX || !tiltY || motionSkipped()) return
+  // 输入或缩到单栏时保持卡片正对用户，防止光标和小字随鼠标倾斜。
+  if (event.pointerType === 'touch' || window.innerWidth <= 960 || editingText()) return resetTilt()
   const r = card.value.getBoundingClientRect()
   const px = (event.clientX - r.left) / r.width - 0.5
   const py = (event.clientY - r.top) / r.height - 0.5
@@ -95,44 +118,15 @@ const CAPABILITIES = [
   { icon: 'code', title: '代码生成', desc: '导入数据表，生成业务模块开发骨架' },
 ]
 
-async function refreshCaptcha() {
-  captchaLoading.value = true
+// 确认登录成功后再播放对勾。动态菜单加载失败时恢复提交按钮。
+async function enterShell() {
   try {
-    const res = await authApi.captcha()
-    captchaUuid.value = res.uuid
-    captchaCode.value = res.code
-  } catch {
-    captchaUuid.value = ''
-    captchaCode.value = ''
-    formError.value = '无法连接服务，请确认后端已启动'
-  } finally {
-    captchaLoading.value = false
-  }
-  form.captcha = ''
-}
-
-async function submit() {
-  formError.value = ''
-  errors.value = validate(form, {
-    username: [required('请输入账号')],
-    password: [required('请输入密码')],
-    captcha: [required('请输入验证码')],
-  })
-  if (Object.keys(errors.value).length) return
-  submitting.value = true
-  try {
-    await login({ username: form.username.trim(), password: form.password, captcha: form.captcha.trim(), captchaUuid: captchaUuid.value }, remember.value)
     await playSuccess()
-    const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/'
-    const failure = await router.replace(redirect)
-    // 进入外壳的导航被取消（如菜单加载期间会话过期）时仍停在登录页：恢复登录按钮
-    if (failure || router.currentRoute.value.name === 'login') succeeded.value = false
-  } catch (error) {
-    succeeded.value = false
-    formError.value = error instanceof ApiError ? error.message : '登录失败，请稍后重试'
-    await refreshCaptcha()
+    const path = route.query.redirect
+    const redirect = typeof path === 'string' && /^\/(?!\/)/.test(path) ? path : '/'
+    await router.replace(redirect)
   } finally {
-    submitting.value = false
+    succeeded.value = false
   }
 }
 
@@ -175,8 +169,8 @@ function onVisibility() {
 }
 
 onMounted(() => {
-  refreshCaptcha()
-  probeHealth()
+  checkState()
+  if (!preview) probeHealth()
   clockTimer = window.setInterval(() => { if (!document.hidden) now.value = new Date() }, 1000)
   if (card.value && window.matchMedia('(hover: hover)').matches) {
     tiltX = gsap.quickTo(card.value, 'rotationX', { duration: 0.6, ease: 'power3.out' })
@@ -185,12 +179,16 @@ onMounted(() => {
   playIntro()
   window.addEventListener('pointerdown', fastForward, { once: true })
   window.addEventListener('keydown', fastForward, { once: true })
+  reducedMotion.addEventListener('change', onMotionChange)
+  window.addEventListener('resize', resetTilt)
   document.addEventListener('visibilitychange', onVisibility)
 })
 onBeforeUnmount(() => {
   window.clearInterval(clockTimer)
   window.removeEventListener('pointerdown', fastForward)
   window.removeEventListener('keydown', fastForward)
+  reducedMotion.removeEventListener('change', onMotionChange)
+  window.removeEventListener('resize', resetTilt)
   document.removeEventListener('visibilitychange', onVisibility)
   intro?.kill()
 })
@@ -198,7 +196,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="root" class="login">
-    <!-- 左：全幅深色画布 + 浮动玻璃面板 -->
+    <!-- 品牌画布开始，介绍模板能力并展示主机状态 -->
     <section class="login-canvas" aria-label="系统介绍">
       <div class="canvas-grid" aria-hidden="true" />
       <div class="canvas-glow" aria-hidden="true" />
@@ -221,7 +219,7 @@ onBeforeUnmount(() => {
           <p class="login-lead hero-line">用户、角色、菜单、部门、字典与审计开箱即用，新业务模块只需关注字段与流程。</p>
         </div>
 
-        <!-- 实时时钟：秒针对应的刻度点亮，逐秒推进（导 Conduct） -->
+        <!-- 实时时钟开始，秒针逐格点亮 -->
         <div class="login-dial" aria-hidden="true">
           <svg viewBox="0 0 100 100">
             <line
@@ -238,12 +236,14 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <!-- 实时时钟结束 -->
+      <!-- 服务和功能概览开始 -->
       <div class="canvas-plates">
         <div class="login-plate is-health">
           <span class="eyebrow">服务状态</span>
-          <span :class="['health-dot', { 'is-ok': health.ok }]" aria-hidden="true" />
-          <b>{{ health.ok ? '运行正常' : health.latency === null ? '连接中断' : '状态异常' }}</b>
-          <span class="tnum plate-sub">{{ health.latency === null ? '—' : `${health.latency} ms` }}</span>
+          <span v-if="!preview" :class="['health-dot', { 'is-ok': health.ok }]" aria-hidden="true" />
+          <b>{{ preview ? '界面预览' : health.ok ? '运行正常' : health.latency === null ? '连接中断' : '状态异常' }}</b>
+          <span v-if="!preview" class="tnum plate-sub">{{ health.latency === null ? '—' : `${health.latency} ms` }}</span>
         </div>
         <ul class="login-plate cap-list">
           <li v-for="cap in CAPABILITIES" :key="cap.title" class="cap-item">
@@ -255,42 +255,88 @@ onBeforeUnmount(() => {
           </li>
         </ul>
       </div>
+      <!-- 服务和功能概览结束 -->
       <div class="login-foot">{{ APP.copyright }}</div>
     </section>
 
-    <!-- 右：登录卡 -->
-    <section class="login-side" @pointermove="onTilt" @pointerleave="resetTilt">
+    <!-- 品牌画布结束 -->
+
+    <!-- 身份验证卡开始，初始化和日常登录共用外观 -->
+    <section class="login-side" @pointermove="onTilt" @pointerleave="resetTilt" @focusin="editingText() && resetTilt()">
       <div ref="card" class="login-card m-float m-glow" role="region" aria-labelledby="login-heading" @pointermove="trackGlow">
         <span class="glow-layer" aria-hidden="true" />
         <div class="login-card-inner">
-          <span class="eyebrow">账号登录</span>
-          <h2 id="login-heading" class="login-card-title">登录</h2>
-          <p class="login-card-sub">使用管理员分配的账号登录系统</p>
+          <!-- 标题和外观设置开始 -->
+          <div class="access-heading">
+            <span class="eyebrow">{{ preview ? '本机预览' : APP.name }}</span>
+            <Segmented v-model="appearance.theme" label="界面主题" :options="themes" />
+          </div>
+          <h2 id="login-heading" class="login-card-title">{{ titles[stage] }}</h2>
+          <!-- 本机开发预览开始，预览链接不会在正式环境显示 -->
+          <nav v-if="canPreview && (preview || stage === 'offline')" class="preview-notice" aria-label="界面预览">
+            <span>{{ preview ? '仅预览，不提交' : '本机界面预览' }}</span>
+            <a v-for="item in previews" :key="item.key" :href="'/login?preview=' + item.key" :aria-current="stage === item.key ? 'page' : undefined">{{ item.label }}</a>
+          </nav>
+          <!-- 本机开发预览结束 -->
+          <p v-if="isSetup" class="login-card-sub">尚无超级管理员。此账号拥有全部管理权限，创建后无法在系统中删除或停用。</p>
+          <p v-else-if="stage === 'login'" class="login-card-sub">{{ isBark ? '适用于已绑定 Bark 的普通账号，超管请用密码登录。' : '使用手机号、工作邮箱或管理员分配的账号登录。' }}</p>
+          <!-- 标题和外观设置结束 -->
 
-          <form class="login-form" novalidate @submit.prevent="submit">
-            <Field label="账号" :error="errors.username">
-              <TextInput v-model="form.username" icon="user" placeholder="请输入账号" autocomplete="username" :invalid="!!errors.username" />
+          <!-- 状态检查开始，无法核实身份时只提供重试入口 -->
+          <div v-if="stage === 'loading'" class="access-check" role="status"><span class="spinner" /> 正在检查，请稍候…</div>
+          <div v-else-if="stage === 'waiting' || stage === 'offline'" class="access-check" role="status">
+            <p>{{ stage === 'offline' ? serverError : '请先在服务器本机创建超级管理员。设置完成后，可在这里登录。' }}</p>
+            <Button icon="refresh" variant="primary" @click="checkState(); if (!preview) probeHealth()">重新检查</Button>
+          </div>
+          <!-- 状态检查结束 -->
+
+          <form v-else :key="stage" class="login-form" novalidate @submit.prevent="submit">
+            <!-- 登录方式和身份字段开始 -->
+            <Segmented v-if="!isSetup && barkAvailable" :model-value="mode" :options="methods" label="登录方式" @update:model-value="switchMode" />
+            <Field inline-error v-if="isSetup" label="姓名" required :error="error('name')" hint="最多 64 个字符，可用空格、间隔号或短横线">
+              <TextInput v-model="form.name" name="name" :disabled="busy" icon="user" placeholder="例如 张明" autocomplete="name" :invalid="!!error('name')" />
             </Field>
-            <Field label="密码" :error="errors.password">
-              <TextInput v-model="form.password" type="password" icon="lock" placeholder="请输入密码" autocomplete="current-password" :invalid="!!errors.password" />
+            <Field inline-error :label="isSetup ? '手机号' : '登录账号'" required :error="error('username')"
+              :hint="isSetup ? '11 位手机号，将作为登录账号' : '手机号可用空格或短横线分隔'">
+              <TextInput v-model="form.username" name="username" :type="isSetup ? 'tel' : 'text'" :icon="isSetup ? 'phone' : 'user'"
+                :placeholder="isSetup ? '请输入手机号' : '手机号、工作邮箱或用户名'" :disabled="busy" autocomplete="username" clearable :invalid="!!error('username')" />
             </Field>
-            <Field label="验证码" :error="errors.captcha">
+            <!-- 登录方式和身份字段结束 -->
+
+            <!-- 密码和确认密码开始 -->
+            <PasswordField v-if="!isBark" v-model="form.password" :current="!isSetup" :disabled="busy" :error="error('password')" />
+            <PasswordField v-if="isSetup" v-model="form.confirmation" label="确认密码" :match="form.password" :disabled="busy" :error="error('confirmation')" />
+            <!-- 密码和确认密码结束 -->
+
+            <!-- 图形验证和手机验证码开始，两种码分开核验 -->
+            <Field inline-error v-if="!isSetup" label="图形验证码" :required="!isBark" group :error="error('captcha')"
+              :hint="isBark ? '申请推送前填写，点击图片换一张' : '不区分大小写，点击图片换一张'">
               <div class="captcha-row">
-                <TextInput v-model="form.captcha" icon="shield" placeholder="请输入右侧字符" :maxlength="6" autocomplete="off" :invalid="!!errors.captcha" />
-                <button type="button" class="captcha-box m-groove" :disabled="captchaLoading" aria-label="看不清，换一张" title="看不清，换一张" @click="refreshCaptcha">
-                  <span v-if="captchaCode" class="captcha-code" aria-hidden="true">
-                    <span v-for="(ch, i) in captchaCode.split('')" :key="i" :style="{ rotate: `${(i % 2 ? 1 : -1) * (6 + i * 3)}deg` }">{{ ch }}</span>
-                  </span>
-                  <Icon v-else name="refresh" :size="16" />
+                <TextInput v-model="form.captcha" name="captcha" icon="shield" placeholder="4 位字符" autocomplete="off" :disabled="busy" :invalid="!!error('captcha')" />
+                <button type="button" class="captcha-box m-groove" :disabled="captchaLoading || busy || preview" aria-label="更换图形验证码" @click="refreshCaptcha">
+                  <span v-if="preview" class="captcha-code">A7K2</span>
+                  <img v-else-if="captcha.image" :src="captcha.image" alt="图形验证码" />
+                  <span v-else-if="captchaLoading" class="spinner" />
+                  <span v-else>点击重试</span>
                 </button>
               </div>
             </Field>
-            <div class="login-options">
-              <Checkbox v-model="remember" label="记住登录状态" />
+            <Field inline-error v-if="isBark" label="Bark 登录码" required group :error="error('code')" hint="推送中的 6 位数字，5 分钟内有效">
+              <div class="captcha-row">
+                <TextInput v-model="form.code" name="code" icon="bell" inputmode="numeric" placeholder="6 位数字" autocomplete="one-time-code" :invalid="!!error('code')" />
+                <Button :loading="sending" :disabled="!!remaining || busy || captchaLoading" @click="sendCode">{{ remaining ? remaining + ' 秒后重发' : '获取验证码' }}</Button>
+              </div>
+            </Field>
+            <!-- 图形验证和手机验证码结束 -->
+
+            <!-- 账号偏好与提交反馈开始 -->
+            <div v-if="!isSetup" class="login-options">
+              <Checkbox v-model="remember" label="记住登录账号" :disabled="busy" />
+              <span class="soft">仅保存账号</span>
             </div>
-            <p v-if="formError" class="login-error" role="alert"><Icon name="alert" :size="15" />{{ formError }}</p>
+            <p v-if="serverError" class="login-error" role="alert"><Icon name="alert" :size="15" />{{ serverError }}</p>
             <div class="login-submit-slot">
-              <Button v-if="!succeeded" type="submit" variant="primary" block :loading="submitting" class="login-submit">登录</Button>
+              <Button v-if="!succeeded" type="submit" variant="primary" block :loading="submitting" class="login-submit" :disabled="busy || (!isBark && captchaLoading)">{{ isSetup ? '创建超级管理员' : '登录' }}</Button>
               <div v-else class="success-orb" role="status" aria-label="登录成功，正在进入">
                 <svg width="30" height="30" viewBox="0 0 46 46" aria-hidden="true">
                   <circle cx="23" cy="23" r="20" stroke-dasharray="126" />
@@ -298,9 +344,11 @@ onBeforeUnmount(() => {
                 </svg>
               </div>
             </div>
+            <!-- 账号偏好与提交反馈结束 -->
           </form>
         </div>
       </div>
     </section>
+    <!-- 身份验证卡结束 -->
   </div>
 </template>

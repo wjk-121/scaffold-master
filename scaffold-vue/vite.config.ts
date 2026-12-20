@@ -17,7 +17,15 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: apiProxyTarget,
-        changeOrigin: true,
+        // 保留真实访问的主机名。局域网请求经过本机代理时，额外标记为远程，避免误开初始化权限。
+        changeOrigin: false,
+        configure(proxy) {
+          proxy.on('proxyReq', (upstream, request) => {
+            if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress ?? '')) {
+              upstream.setHeader('X-Scaffold-Remote', '1')
+            }
+          })
+        },
       },
     },
   },

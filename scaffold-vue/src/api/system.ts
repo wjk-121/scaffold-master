@@ -12,6 +12,7 @@ export interface IdResponse {
 }
 
 export interface UserRow {
+  protectedAccount?: number // 受保护的超级管理员
   id: number
   username: string
   nickname: string
@@ -41,7 +42,6 @@ export interface UserOptions {
   depts: Record<string, unknown>[]
   roles: Array<{ id: number; name: string }>
   posts: Array<{ id: number; name: string }>
-  initPassword: string
 }
 
 export interface RoleWriteRequest {

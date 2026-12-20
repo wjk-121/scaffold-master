@@ -9,6 +9,8 @@ public class MenuWriteRequest {
     private String path;
     private String component;
     private String permission;
+    // 避免提交小数时被自动截成整数。
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = SortNumberReader.class)
     private Integer sort;
     private Integer visible;
     private Integer status;

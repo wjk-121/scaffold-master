@@ -11,15 +11,16 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-final class TestAuthClient {
+abstract class TestAuthClient {
+    // 在独立测试环境读取本次生成的题目，线上接口始终只对外提供图片。
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.data.redis.core.StringRedisTemplate captchaStore;
+
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
     };
 
-    private TestAuthClient() {
-    }
-
-    static String login(TestRestTemplate restTemplate, String username, String password) {
+    protected String loginTestUser(TestRestTemplate restTemplate, String username, String password) {
         ResponseEntity<Map<String, Object>> response = loginResponse(restTemplate, username, password);
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -28,7 +29,7 @@ final class TestAuthClient {
         return (String) data.get("token");
     }
 
-    static ResponseEntity<Map<String, Object>> loginResponse(TestRestTemplate restTemplate, String username, String password) {
+    protected ResponseEntity<Map<String, Object>> loginResponse(TestRestTemplate restTemplate, String username, String password) {
         Map<String, Object> captcha = dataOf(restTemplate.exchange(
                 "/api/auth/captcha",
                 HttpMethod.GET,
@@ -36,13 +37,16 @@ final class TestAuthClient {
                 MAP_TYPE
         ).getBody());
 
+        assertThat(captcha).containsKeys("uuid", "image").doesNotContainKey("code");
+        String answer = captchaStore.opsForValue().get("captcha:" + captcha.get("uuid"));
+        assertThat(answer).isNotBlank();
         return restTemplate.exchange(
                 "/api/auth/login",
                 HttpMethod.POST,
                 new HttpEntity<>(Map.of(
                         "username", username,
                         "password", password,
-                        "captcha", captcha.get("code"),
+                        "captcha", answer,
                         "captchaUuid", captcha.get("uuid")
                 )),
                 MAP_TYPE

@@ -1,7 +1,7 @@
 import { reactive } from 'vue'
 import { ApiError } from '@/api'
 
-export type ToastTone = 'ok' | 'info' | 'danger'
+export type ToastTone = 'ok' | 'info' | 'warning' | 'danger' | 'partial'
 export interface ToastItem { id: number; msg: string; tone: ToastTone; duration: number }
 
 export const toasts = reactive<ToastItem[]>([])
@@ -24,11 +24,13 @@ function schedule(id: number, ms: number) {
 }
 
 export function pushToast(msg: string, tone: ToastTone = 'ok') {
+  // 相同内容只留最新一条。错误和部分成功保留到用户关闭，普通消息按等级计时。
+  const duplicate = toasts.find(t => t.tone === tone && t.msg === msg)
+  if (duplicate) dismiss(duplicate.id)
   const id = ++seed
-  const duration = tone === 'danger' ? 4200 : 2600
+  const duration = { ok: 3000, info: 4000, warning: 5500, danger: 0, partial: 0 }[tone]
   toasts.push({ id, msg, tone, duration })
-  if (toasts.length > 4) dismiss(toasts[0].id)
-  schedule(id, duration)
+  if (duration) schedule(id, duration)
 }
 
 export function pauseToasts() {
@@ -44,6 +46,12 @@ export function resumeToasts() {
   if (!paused) return
   paused = false
   timers.forEach((timer, id) => schedule(id, Math.max(600, timer.remaining)))
+}
+
+/** 进入新账号时移除上一页的提示和计时器，不把身份信息带入下一个页面。 */
+export function clearToasts() {
+  toasts.slice().forEach(item => dismiss(item.id))
+  paused = false
 }
 
 export { dismiss as dismissToast }

@@ -1,6 +1,6 @@
 import { ref, type Component } from 'vue'
 import type { RouteRecordRaw } from 'vue-router'
-import { ApiError, authApi, authSession, type CurrentUser, type LoginRequest, type RouteItem } from '@/api'
+import { ApiError, authApi, authSession, type CurrentUser, type LoginRequest, type CodeRequest, type RouteItem } from '@/api'
 import { setPermissions } from '@/directives/permission'
 import type { NavGroup, NavLeaf } from '@/data'
 import { clearDictCache } from './dict'
@@ -121,7 +121,7 @@ export async function refreshUser() {
   currentUser.value = user
   setPermissions(user.permissions ?? [])
   const token = authSession.token()
-  if (token) authSession.save({ token, expiresIn: remainingSeconds() }, user, authSession.isRemembered())
+  if (token) authSession.save({ token, expiresIn: remainingSeconds() }, user)
   return user
 }
 
@@ -129,16 +129,17 @@ function remainingSeconds() {
   return Math.max(60, Math.round((authSession.expiresAt() - Date.now()) / 1000))
 }
 
-export async function login(credentials: LoginRequest, remember: boolean) {
+export async function login(credentials: LoginRequest | CodeRequest, remember: boolean) {
   clearSession()
   const version = sessionVersion.value
   try {
-    const loginResponse = await authApi.login(credentials)
+    const loginResponse = 'code' in credentials ? await authApi.codeLogin(credentials) : await authApi.login(credentials)
     if (version !== sessionVersion.value) throw new Error('登录状态已变化，请重新登录')
-    authSession.save(loginResponse, { username: credentials.username, nickname: credentials.username }, remember)
+    authSession.save(loginResponse, { username: credentials.username, nickname: credentials.username })
     const user = await authApi.me()
     if (version !== sessionVersion.value) throw new Error('登录状态已变化，请重新登录')
-    authSession.save(loginResponse, user, remember)
+    authSession.save(loginResponse, user)
+    authSession.rememberAccount(remember ? credentials.username : '')
     currentUser.value = user
     setPermissions(user.permissions ?? [])
     authed.value = true

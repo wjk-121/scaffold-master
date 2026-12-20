@@ -1,65 +1,80 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, onBeforeUnmount, watch } from 'vue'
 import { dismissToast, pauseToasts, resumeToasts, toasts } from '@/composables/toast'
 import { gsap, EASE, prefersReducedMotion } from '@/composables/motion'
 
-/* 提示牌堆：最新一条在最前，较早的缩小叠在后面；悬停展开成列表并暂停计时。
-   位置（牌堆 / 展开）由外层 slot 的 CSS 过渡负责，进出场由 GSAP 负责内层，两条通道互不覆盖。 */
-const expanded = ref(false)
-const count = computed(() => toasts.length)
+// 桌面右上最多三条，手机顶部最多两条，关闭后继续显示待处理的错误。
+const query = window.matchMedia('(max-width: 640px)')
+const narrow = ref(query.matches)
+const hovering = ref(false)
+const focused = ref(false)
+const paused = computed(() => hovering.value || focused.value)
+const visible = computed(() => toasts.slice(narrow.value ? -2 : -3).reverse())
+// 关闭最后一条时 DOM 可能没有派发移出事件，让下一条仍能正常计时。
+watch(() => toasts.length, count => {
+  if (!count) {
+    hovering.value = focused.value = false
+    resumeToasts()
+  }
+})
+function resize() { narrow.value = query.matches }
+query.addEventListener('change', resize)
+onBeforeUnmount(() => { query.removeEventListener('change', resize); resumeToasts() })
 
 function enter(el: Element, done: () => void) {
   const card = el.querySelector('.toast')
   if (!card || prefersReducedMotion() || document.hidden) return done()
   // 落定：一次 back.out 的弹入（结 Crystallize）
-  gsap.fromTo(card, { opacity: 0, y: 16, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: EASE.settle, clearProps: 'transform', onComplete: done })
+  gsap.fromTo(card, { opacity: 0, y: -16, scale: 0.9 }, { opacity: 1, y: 0, scale: 1, duration: 0.5, ease: EASE.settle, clearProps: 'transform', onComplete: done })
 }
 function leave(el: Element, done: () => void) {
   const card = el.querySelector('.toast')
   if (!card || prefersReducedMotion() || document.hidden) return done()
-  gsap.to(card, { opacity: 0, y: 8, scale: 0.96, duration: 0.2, ease: EASE.exit, onComplete: done })
+  gsap.to(card, { opacity: 0, y: -8, scale: 0.96, duration: 0.2, ease: EASE.exit, onComplete: done })
 }
 
-function onEnter() {
-  expanded.value = true
-  pauseToasts()
-}
-function onLeave() {
-  expanded.value = false
-  resumeToasts()
+// 鼠标移出时如果键盘焦点仍在提示内，不要提前消失。
+function updatePause(event: PointerEvent | FocusEvent, inside: boolean) {
+  if (event instanceof PointerEvent) {
+    if (event.pointerType === 'touch') return
+    hovering.value = inside
+  } else focused.value = inside
+  if (paused.value) pauseToasts()
+  else resumeToasts()
 }
 </script>
 
 <template>
   <div
-    :class="['toast-host', { 'is-expanded': expanded }]"
-    role="status"
-    aria-live="polite"
-    :style="{ '--toast-count': count }"
-    @pointerenter="onEnter"
-    @pointerleave="onLeave"
-    @focusin="onEnter"
-    @focusout="onLeave"
+    class="toast-host"
+    aria-label="操作提示"
+    @pointerenter="updatePause($event, true)"
+    @pointerleave="updatePause($event, false)"
+    @focusin="updatePause($event, true)"
+    @focusout="updatePause($event, false)"
   >
+    <!-- 操作提示开始 -->
     <TransitionGroup :css="false" @enter="enter" @leave="leave">
       <div
-        v-for="(t, i) in toasts"
+        v-for="t in visible"
         :key="t.id"
         class="toast-slot"
-        :style="{ '--depth': count - 1 - i }"
+        :role="t.duration ? 'status' : 'alert'"
+        @keydown.esc.stop="dismissToast(t.id)"
       >
-        <div :class="['toast', 'm-float', `tone-${t.tone}`, { 'is-paused': expanded }]">
+        <div :class="['toast', 'm-float', `tone-${t.tone}`, { 'is-paused': paused }]">
           <span class="toast-dot" aria-hidden="true" />
           <span class="toast-msg">{{ t.msg }}</span>
           <button type="button" class="toast-close" aria-label="关闭提示" @click="dismissToast(t.id)">
             <svg class="toast-ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
               <circle class="ring-track" cx="9" cy="9" r="7" />
-              <circle class="ring-time" cx="9" cy="9" r="7" :style="{ animationDuration: `${t.duration}ms` }" />
+              <circle v-if="t.duration" class="ring-time" cx="9" cy="9" r="7" :style="{ animationDuration: `${t.duration}ms` }" />
               <path d="M6.6 6.6l4.8 4.8M11.4 6.6l-4.8 4.8" />
             </svg>
           </button>
         </div>
       </div>
     </TransitionGroup>
+    <!-- 操作提示结束 -->
   </div>
 </template>

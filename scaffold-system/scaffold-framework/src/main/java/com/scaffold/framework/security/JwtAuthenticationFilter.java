@@ -17,8 +17,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtService jwtService;
     private final TokenStore tokenStore;
+    private final PermissionResolver accounts;
 
-    public JwtAuthenticationFilter(JwtService jwtService, TokenStore tokenStore) {
+    public JwtAuthenticationFilter(JwtService jwtService, TokenStore tokenStore, PermissionResolver accounts) {
+        this.accounts = accounts;
         this.jwtService = jwtService;
         this.tokenStore = tokenStore;
     }
@@ -29,11 +31,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String authorization = request.getHeader("Authorization");
         if (authorization != null && authorization.startsWith("Bearer ")) {
             String token = authorization.substring(7);
-            String username = jwtService.parseUsername(token);
+            JwtService.Identity identity = jwtService.parseIdentity(token);
+            String username = identity == null ? null : identity.username();
             boolean activeToken = username != null && tokenStore.usernameOf(token)
                     .map(username::equals)
                     .orElse(false);
-            if (activeToken && SecurityContextHolder.getContext().getAuthentication() == null) {
+            if (activeToken && accounts.isCurrentAccount(username, identity.userId()) && SecurityContextHolder.getContext().getAuthentication() == null) {
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(username, token, List.of());
                 SecurityContextHolder.getContext().setAuthentication(authentication);

@@ -15,7 +15,8 @@ import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 import { revealCascade } from '@/composables/motion'
 import type { Menu } from '@/data'
-import { pattern, required, validate } from '@/utils/validate'
+import { useFormValidation } from '@/composables/formValidation'
+import { lowerCode, maxLength, remark, required, sortOrder, title } from '@/utils/validate'
 
 interface RoleRow {
   id: number
@@ -125,34 +126,36 @@ watch(view, async (next, prev) => {
 }, { immediate: true })
 
 /* ── 新增 / 编辑 ── */
-interface RoleForm { id?: number; name: string; code: string; dataScope: string; sort: number | null; status: number; remark: string }
+interface RoleForm { id?: number; name: string; code: string; dataScope: string; sort: string | number | null; status: number; remark: string }
 const emptyForm = (): RoleForm => ({ name: '', code: '', dataScope: 'SELF', sort: 10, status: 1, remark: '' })
 const dialog = ref(false)
 const saving = ref(false)
 const form = reactive<RoleForm>(emptyForm())
-const errors = ref<Partial<Record<keyof RoleForm, string>>>({})
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form, () => ({
+  name: [required('请输入角色名称'), title],
+  code: [required('请输入角色编码'), maxLength(64), lowerCode],
+  sort: [sortOrder],
+  remark: [remark],
+}))
 const scopeOptions = SCOPES.map(s => ({ label: s.name, value: s.code }))
 
 function openCreate() {
   Object.assign(form, emptyForm(), { id: undefined })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 function openEdit(row: RoleRow) {
   Object.assign(form, { id: row.id, name: row.name, code: row.code, dataScope: scopeCodeOf(row.dataScope), sort: row.sort, status: row.status, remark: row.remark ?? '' })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 async function submit() {
-  errors.value = validate(form, {
-    name: [required('请输入角色名称')],
-    code: [required('请输入角色编码'), pattern(/^[a-z][a-z0-9_]*$/, '小写字母开头，仅含小写字母、数字、下划线')],
-  })
-  if (Object.keys(errors.value).length) return
+  if (!checkForm()) return
   saving.value = true
-  const payload = { name: form.name.trim(), code: form.code.trim(), dataScope: form.dataScope, sort: form.sort ?? 0, status: form.status, remark: form.remark }
+  const payload = { name: form.name.trim(), code: form.code.trim(), dataScope: form.dataScope, sort: Number(form.sort ?? 0), status: form.status, remark: form.remark }
   try {
     if (form.id) {
       await systemApi.roles.update(form.id, payload)
@@ -314,11 +317,11 @@ async function savePermission() {
       <Field label="数据权限">
         <Select v-model="form.dataScope" :options="scopeOptions" />
       </Field>
-      <Field label="显示排序">
-        <TextInput v-model="form.sort" type="number" />
+      <Field label="显示排序" :error="errors.sort" hint="填非负整数，留空按 0 排序">
+        <TextInput v-model="form.sort" inputmode="numeric" :invalid="!!errors.sort" />
       </Field>
-      <Field label="备注" span>
-        <TextInput v-model="form.remark" multiline :rows="2" placeholder="角色用途说明" :maxlength="200" />
+      <Field label="备注" span :error="errors.remark" hint="最多 200 个字符，支持换行">
+        <TextInput v-model="form.remark" multiline :rows="2" placeholder="角色用途说明" :invalid="!!errors.remark" />
       </Field>
       <Field label="角色状态" group>
         <Switch :model-value="form.status === 1" :label="form.status === 1 ? '正常' : '停用'" @update:model-value="form.status = $event ? 1 : 0" />

@@ -8,8 +8,9 @@ import TextInput from '@/components/ui/TextInput.vue'
 import Switch from '@/components/ui/Switch.vue'
 import Icon from '@/components/Icon.vue'
 import { portalApi, type GeneratorFile } from '@/api'
-import { gsap, EASE, motionSkipped, slideThumb } from '@/composables/motion'
+import { gsap, EASE, motionSkipped, nudgeInvalid, slideThumb } from '@/composables/motion'
 import { pushToast, toastError } from '@/composables/toast'
+import { textRule } from '@/utils/validate'
 import { copyText } from '@/utils/clipboard'
 
 /* ============================================================
@@ -28,6 +29,8 @@ const columns = ref<ColumnRow[]>([])
 const files = ref<GeneratorFile[]>([])
 const activePath = ref('')
 const form = reactive({ tableComment: '', synced: false })
+// 表说明要写入配置，输入和保存共用同一项长度检查。
+const commentError = computed(() => textRule(200)(form.tableComment))
 const saving = ref(false)
 const loading = ref(false)
 const size = ref({ w: 0, h: 0 })
@@ -138,6 +141,13 @@ async function copyCode() {
 
 async function save() {
   if (!props.table) return
+  if (commentError.value) {
+    step.value = 1
+    pushToast(commentError.value, 'warning')
+    await nextTick()
+    nudgeInvalid(stage.value)
+    return
+  }
   saving.value = true
   try {
     await portalApi.generator.tables.update(props.table.id, { tableComment: form.tableComment, synced: form.synced })
@@ -164,8 +174,8 @@ async function save() {
       <!-- ① 表信息 -->
       <div v-if="step === 1" class="pipe-info">
         <div class="form-grid">
-          <Field label="表说明" span hint="用于生成页面标题与菜单名称">
-            <TextInput v-model="form.tableComment" placeholder="如：客户档案" />
+          <Field label="表说明" span :error="commentError" hint="用于生成页面标题与菜单名称，最多 200 个字符">
+            <TextInput v-model="form.tableComment" :invalid="!!commentError" placeholder="如：客户档案" />
           </Field>
           <Field label="实体类"><TextInput :model-value="table?.className" readonly /></Field>
           <Field label="模块 / 业务名"><TextInput :model-value="`${table?.module} / ${table?.businessName}`" readonly /></Field>

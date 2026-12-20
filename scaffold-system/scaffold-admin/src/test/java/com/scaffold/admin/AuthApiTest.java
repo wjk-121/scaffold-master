@@ -22,7 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         classes = ScaffoldAdminApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
-class AuthApiTest {
+class AuthApiTest extends TestAuthClient {
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
     };
@@ -143,7 +143,7 @@ class AuthApiTest {
 
     @Test
     void loginWithWrongPasswordReturnsBusinessError() {
-        ResponseEntity<Map<String, Object>> response = TestAuthClient.loginResponse(restTemplate, "admin", "bad-password");
+        ResponseEntity<Map<String, Object>> response = loginResponse(restTemplate, "admin", "bad-password");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody()).containsEntry("code", 400);
@@ -173,7 +173,7 @@ class AuthApiTest {
             assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertThat(response.getBody()).containsEntry("code", 200);
 
-            ResponseEntity<Map<String, Object>> oldPasswordLogin = TestAuthClient.loginResponse(restTemplate, username, "oldPwd123");
+            ResponseEntity<Map<String, Object>> oldPasswordLogin = loginResponse(restTemplate, username, "oldPwd123");
             assertThat(oldPasswordLogin.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
 
             assertThat(login(username, "newPwd123")).isNotBlank();
@@ -210,7 +210,7 @@ class AuthApiTest {
     }
 
     private String login(String username, String password) {
-        return TestAuthClient.login(restTemplate, username, password);
+        return loginTestUser(restTemplate, username, password);
     }
 
     private String uniqueSuffix() {

@@ -190,6 +190,8 @@ export function slideThumb(thumb: HTMLElement | null, target: HTMLElement | null
     ? { y: (tr.top - pr.top) / ky - parent.clientTop + parent.scrollTop, height: tr.height / ky }
     : { x: (tr.left - pr.left) / kx - parent.clientLeft + parent.scrollLeft, width: tr.width / kx }
   if (instant || skipMotion()) {
+    // 动画过程中切屏，上一段位移不能在重新测量后继续写回旧宽度。
+    gsap.killTweensOf(thumb)
     gsap.set(thumb, props)
     return
   }
@@ -499,3 +501,13 @@ export function motionSkipped() {
 }
 
 export { gsap }
+
+/** 校验失败时只提醒一次。再次提交会先停掉上一轮，减少动效时只保留文字。 */
+export function nudgeInvalid(root?: HTMLElement | null) {
+  const input = root?.querySelector<HTMLElement>('[aria-invalid="true"]')
+  input?.focus()
+  const shell = input?.closest('.input-shell')
+  if (!shell || motionSkipped()) return
+  gsap.killTweensOf(shell, 'x')
+  gsap.to(shell, { keyframes: [-4, 4, -2, 2, 0].map(x => ({ x, duration: 0.048 })), ease: 'none', clearProps: 'transform' })
+}

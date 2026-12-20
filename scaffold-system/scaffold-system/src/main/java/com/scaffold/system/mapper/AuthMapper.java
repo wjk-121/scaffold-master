@@ -13,6 +13,15 @@ import java.util.List;
 @Mapper
 public interface AuthMapper {
 
+    // 登录时允许手机号、邮箱或原有用户名。发现重名时不能随便选择第一条。
+    @Select("""
+            SELECT id, username, password, nickname, status FROM sys_user
+            WHERE deleted=0 AND (username=#{account} OR phone=#{account} OR email=#{account})
+            LIMIT 2
+            """)
+    List<AuthUserRow> findLogin(@Param("account") String account);
+
+
     @Select("""
             SELECT u.id, u.username, u.password, u.nickname, u.status, u.dept_id, d.dept_name
             FROM sys_user u

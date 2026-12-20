@@ -7,6 +7,8 @@ public class RoleWriteRequest {
     private String name;
     private String code;
     private String dataScope;
+    // 避免提交小数时被自动截成整数。
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = SortNumberReader.class)
     private Integer sort;
     private Integer status;
     private String remark;

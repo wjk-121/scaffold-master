@@ -4,6 +4,8 @@ public class PostWriteRequest {
 
     private String postCode;
     private String postName;
+    // 避免提交小数时被自动截成整数。
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = SortNumberReader.class)
     private Integer sort;
     private Integer status;
     private String remark;

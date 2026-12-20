@@ -8,7 +8,8 @@ import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
-import { pattern, required, validate } from '@/utils/validate'
+import { useFormValidation } from '@/composables/formValidation'
+import { maxLength, postCode, remark, required, sortOrder, title } from '@/utils/validate'
 
 interface PostRow { id: number; postCode: string; postName: string; sort: number; status: number; remark?: string; userCount: number; createTime: string }
 
@@ -47,33 +48,35 @@ const columns: Column[] = [
   { key: 'actions', title: '操作', width: 96, className: 'col-actions' },
 ]
 
-interface PostForm { id?: number; postName: string; postCode: string; sort: number | null; status: number; remark: string }
+interface PostForm { id?: number; postName: string; postCode: string; sort: string | number | null; status: number; remark: string }
 const emptyForm = (): PostForm => ({ postName: '', postCode: '', sort: 10, status: 1, remark: '' })
 const dialog = ref(false)
 const saving = ref(false)
 const form = reactive<PostForm>(emptyForm())
-const errors = ref<Partial<Record<keyof PostForm, string>>>({})
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form, () => ({
+  postName: [required('请输入岗位名称'), title],
+  postCode: [required('请输入岗位编码'), maxLength(64), postCode],
+  sort: [sortOrder],
+  remark: [remark],
+}))
 
 function openCreate() {
   Object.assign(form, emptyForm(), { id: undefined })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 function openEdit(row: PostRow) {
   Object.assign(form, { id: row.id, postName: row.postName, postCode: row.postCode, sort: row.sort, status: row.status, remark: row.remark ?? '' })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 async function submit() {
-  errors.value = validate(form, {
-    postName: [required('请输入岗位名称')],
-    postCode: [required('请输入岗位编码'), pattern(/^[A-Za-z][\w-]*$/, '字母开头，仅含字母、数字、下划线、短横线')],
-  })
-  if (Object.keys(errors.value).length) return
+  if (!checkForm()) return
   saving.value = true
-  const payload = { postName: form.postName.trim(), postCode: form.postCode.trim(), sort: form.sort ?? 0, status: form.status, remark: form.remark }
+  const payload = { postName: form.postName.trim(), postCode: form.postCode.trim(), sort: Number(form.sort ?? 0), status: form.status, remark: form.remark }
   try {
     if (form.id) {
       await systemApi.posts.update(form.id, payload)
@@ -162,14 +165,14 @@ async function batchRemove(ids: (string | number)[]) {
       <Field label="岗位编码" required :error="errors.postCode">
         <TextInput v-model="form.postCode" placeholder="如：dev" :invalid="!!errors.postCode" />
       </Field>
-      <Field label="显示排序">
-        <TextInput v-model="form.sort" type="number" />
+      <Field label="显示排序" :error="errors.sort" hint="填非负整数，留空按 0 排序">
+        <TextInput v-model="form.sort" inputmode="numeric" :invalid="!!errors.sort" />
       </Field>
       <Field label="岗位状态" group>
         <Switch :model-value="form.status === 1" :label="form.status === 1 ? '正常' : '停用'" @update:model-value="form.status = $event ? 1 : 0" />
       </Field>
-      <Field label="备注" span>
-        <TextInput v-model="form.remark" multiline :rows="2" placeholder="岗位职责说明" :maxlength="200" />
+      <Field label="备注" span :error="errors.remark" hint="最多 200 个字符，支持换行">
+        <TextInput v-model="form.remark" multiline :rows="2" placeholder="岗位职责说明" :invalid="!!errors.remark" />
       </Field>
     </FormDialog>
   </ListPage>

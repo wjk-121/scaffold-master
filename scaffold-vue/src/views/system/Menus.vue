@@ -13,7 +13,8 @@ import { pushToast, toastError } from '@/composables/toast'
 import { hasPermission } from '@/directives/permission'
 import type { Menu } from '@/data'
 import { MENU_ICON_OPTIONS } from '@/data/icons'
-import { pattern, required, validate } from '@/utils/validate'
+import { useFormValidation } from '@/composables/formValidation'
+import { componentPath, maxLength, permission, required, routePath, sortOrder, title } from '@/utils/validate'
 
 const list = useTreeListPage<Menu, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
@@ -63,7 +64,7 @@ interface MenuForm {
   path: string
   component: string
   permission: string
-  sort: number | null
+  sort: string | number | null
   visible: number
   status: number
 }
@@ -75,7 +76,15 @@ const emptyForm = (parent?: Menu): MenuForm => ({
 const dialog = ref(false)
 const saving = ref(false)
 const form = reactive<MenuForm>(emptyForm())
-const errors = ref<Partial<Record<keyof MenuForm, string>>>({})
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form, () => ({
+  name: [required('请输入菜单名称'), title],
+  // 类型切换后，隐藏项既不校验也不随保存请求带入旧值。
+  path: form.type === 'btn' ? [] : [required('请输入路由路径'), maxLength(200), routePath],
+  component: form.type === 'menu' ? [required('请输入组件路径'), maxLength(200), componentPath] : [],
+  permission: form.type === 'dir' ? [] : [...(form.type === 'btn' ? [required('请输入权限标识')] : []), maxLength(128), permission],
+  sort: [sortOrder],
+}))
 const excluded = ref(new Set<number>())
 
 function collectIds(node: Menu): number[] {
@@ -85,7 +94,7 @@ function collectIds(node: Menu): number[] {
 function openCreate(parent?: Menu) {
   Object.assign(form, emptyForm(parent), { id: undefined })
   excluded.value = new Set()
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
@@ -95,19 +104,13 @@ function openEdit(row: Menu) {
     component: row.component ?? '', permission: row.permission ?? '', sort: row.sort ?? 0, visible: row.visible ?? 1, status: row.status,
   })
   excluded.value = new Set(collectIds(row))
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 async function submit() {
   const isPage = form.type === 'menu'
-  errors.value = validate(form, {
-    name: [required('请输入菜单名称')],
-    path: form.type === 'btn' ? [] : [required('请输入路由路径'), pattern(/^\//, '路由路径以 / 开头')],
-    component: isPage ? [required('请输入组件路径')] : [],
-    permission: form.type === 'btn' ? [required('请输入权限标识')] : [],
-  })
-  if (Object.keys(errors.value).length) return
+  if (!checkForm()) return
   saving.value = true
   const payload = {
     parentId: form.parentId,
@@ -117,7 +120,7 @@ async function submit() {
     path: form.type === 'btn' ? '' : form.path.trim(),
     component: isPage ? form.component.trim() : '',
     permission: form.type === 'dir' ? '' : form.permission.trim(),
-    sort: form.sort ?? 0,
+    sort: Number(form.sort ?? 0),
     visible: form.visible,
     status: form.status,
   }
@@ -252,8 +255,8 @@ async function remove(row: Menu) {
       <Field v-if="form.type !== 'dir'" label="权限标识" :required="form.type === 'btn'" :error="errors.permission" hint="用于角色授权和对应操作的权限校验">
         <TextInput v-model="form.permission" placeholder="如：system:user:add" :invalid="!!errors.permission" />
       </Field>
-      <Field label="显示排序">
-        <TextInput v-model="form.sort" type="number" />
+      <Field label="显示排序" :error="errors.sort" hint="填非负整数，留空按 0 排序">
+        <TextInput v-model="form.sort" inputmode="numeric" :invalid="!!errors.sort" />
       </Field>
       <Field v-if="form.type !== 'btn'" label="导航显示" group>
         <Switch :model-value="form.visible === 1" :label="form.visible === 1 ? '在导航中显示' : '隐藏'" @update:model-value="form.visible = $event ? 1 : 0" />

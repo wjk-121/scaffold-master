@@ -16,6 +16,12 @@ public class SystemPermissionResolver implements PermissionResolver {
     }
 
     @Override
+    public boolean isCurrentAccount(String username, Long userId) {
+        var user = authMapper.selectUserByUsername(username);
+        return user != null && userId != null && userId.equals(user.getId()) && Integer.valueOf(1).equals(user.getStatus());
+    }
+
+    @Override
     public boolean hasPermission(String username, String permission) {
         var user = authMapper.selectUserByUsername(username);
         if (user == null || user.getStatus() == null || user.getStatus() != 1) {

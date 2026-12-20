@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         classes = ScaffoldAdminApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
-class SystemCatalogWriteApiTest {
+class SystemCatalogWriteApiTest extends TestAuthClient {
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
     };
@@ -176,7 +176,7 @@ class SystemCatalogWriteApiTest {
     }
 
     private String login() {
-        return TestAuthClient.login(restTemplate, "admin", "admin123");
+        return loginTestUser(restTemplate, "admin", "admin123");
     }
 
     private HttpHeaders bearerHeaders(String token) {

@@ -50,8 +50,6 @@ public class SystemManagementService {
         String username = currentUsername();
         boolean canEdit = permissionResolver.hasPermission(username, "system:user:add")
                 || permissionResolver.hasPermission(username, "system:user:edit");
-        boolean canSetPassword = permissionResolver.hasPermission(username, "system:user:add")
-                || permissionResolver.hasPermission(username, "system:user:resetPwd");
         List<Map<String, Object>> depts = mapper.selectDepts(null, null).stream()
                 .map(row -> {
                     Map<String, Object> option = new LinkedHashMap<>();
@@ -59,13 +57,11 @@ public class SystemManagementService {
                     return option;
                 }).toList();
         List<Map<String, Object>> roles = canEdit ? mapper.selectRoles(null, 1, 0, 5000).stream()
+                .filter(row -> !"super_admin".equals(row.get("code")))
                 .map(row -> Map.of("id", row.get("id"), "name", row.get("name"))).toList() : List.of();
         List<Map<String, Object>> posts = canEdit ? mapper.selectPosts(null, 1, 0, 5000).stream()
                 .map(row -> Map.of("id", row.get("id"), "name", row.get("postName"))).toList() : List.of();
-        String initialPassword = canSetPassword ? mapper.selectConfigs("sys.user.initPassword", 0, 10).stream()
-                .filter(row -> "sys.user.initPassword".equals(row.get("key")))
-                .map(row -> String.valueOf(row.get("value"))).findFirst().orElse("") : "";
-        return Map.of("depts", treeOf(depts), "roles", roles, "posts", posts, "initPassword", initialPassword);
+        return Map.of("depts", treeOf(depts), "roles", roles, "posts", posts);
     }
 
     public List<Map<String, Object>> dictOptions(String dictType) {
@@ -316,6 +312,7 @@ public class SystemManagementService {
 
     @Transactional
     public IdResponse createPost(PostWriteRequest request) {
+        ManagementRules.check(request);
         String postCode = required(request.getPostCode(), "岗位编码不能为空");
         String postName = required(request.getPostName(), "岗位名称不能为空");
         if (mapper.countPostCode(postCode, null) > 0) {
@@ -333,6 +330,7 @@ public class SystemManagementService {
 
     @Transactional
     public void updatePost(Long id, PostWriteRequest request) {
+        ManagementRules.check(request);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("postName", trimToNull(request.getPostName()));
         row.put("sort", request.getSort());
@@ -350,19 +348,31 @@ public class SystemManagementService {
         }
     }
 
+    // 避免手机号、邮箱和其他人的账号重复，造成无法判断登录身份。
+    private String contact(String value, boolean email, Long id) {
+        if (value == null || value.isEmpty()) return value;
+        String normalized = email ? AccountRules.email(value) : AccountRules.mobile(value);
+        if (mapper.countAccount(normalized, id) > 0) throw new BusinessException("该联系方式已被使用");
+        return normalized;
+    }
+
+    private void protectOwner(Long id) {
+        if (mapper.isOwner(id) > 0) throw new BusinessException("超级管理员受保护，请本人通过账号设置操作");
+    }
+
     @Transactional
     public IdResponse createUser(UserWriteRequest request) {
-        String username = required(request.getUsername(), "登录账号不能为空");
-        String nickname = required(request.getNickname(), "用户昵称不能为空");
-        if (mapper.countUsername(username, null) > 0) {
+        String username = AccountRules.username(request.getUsername());
+        String nickname = AccountRules.name(request.getNickname(), true);
+        if (mapper.countAccount(username, null) > 0) {
             throw new BusinessException("登录账号已存在");
         }
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("username", username);
-        row.put("password", passwordEncoder.encode(defaultString(request.getPassword(), "admin123")));
+        row.put("password", passwordEncoder.encode(AccountRules.password(request.getPassword())));
         row.put("nickname", nickname);
-        row.put("phone", request.getPhone());
-        row.put("email", request.getEmail());
+        row.put("phone", contact(request.getPhone(), false, null));
+        row.put("email", contact(request.getEmail(), true, null));
         row.put("deptId", request.getDeptId());
         row.put("status", defaultInt(request.getStatus(), 1));
         mapper.insertUser(row, currentUsername());
@@ -374,10 +384,11 @@ public class SystemManagementService {
 
     @Transactional
     public void updateUser(Long id, UserWriteRequest request) {
+        protectOwner(id);
         Map<String, Object> row = new LinkedHashMap<>();
-        row.put("nickname", trimToNull(request.getNickname()));
-        row.put("phone", request.getPhone());
-        row.put("email", request.getEmail());
+        row.put("nickname", request.getNickname() == null ? null : AccountRules.name(request.getNickname(), true));
+        row.put("phone", contact(request.getPhone(), false, id));
+        row.put("email", contact(request.getEmail(), true, id));
         row.put("deptId", request.getDeptId());
         row.put("status", request.getStatus());
         if (mapper.updateUser(id, row, currentUsername()) == 0) {
@@ -393,12 +404,10 @@ public class SystemManagementService {
 
     @Transactional
     public void updateUserStatus(Long id, UserStatusRequest request) {
+        protectOwner(id);
         Integer status = request.getStatus();
         if (status == null || (status != 0 && status != 1)) {
             throw new BusinessException("用户状态只能为正常或停用");
-        }
-        if (id == 1L && status == 0) {
-            throw new BusinessException("内置管理员不允许停用");
         }
         if (mapper.updateUserStatus(id, status, currentUsername()) == 0) {
             throw new BusinessException("用户不存在或已删除");
@@ -407,10 +416,8 @@ public class SystemManagementService {
 
     @Transactional
     public void resetUserPassword(Long id, UserPasswordResetRequest request) {
-        String password = defaultString(request.getPassword(), "Yy@123456");
-        if (password.length() < 6 || password.length() > 64) {
-            throw new BusinessException("密码长度必须在6到64位之间");
-        }
+        protectOwner(id);
+        String password = AccountRules.password(request.getPassword());
         if (mapper.resetUserPassword(id, passwordEncoder.encode(password), currentUsername()) == 0) {
             throw new BusinessException("用户不存在或已删除");
         }
@@ -418,9 +425,7 @@ public class SystemManagementService {
 
     @Transactional
     public void deleteUser(Long id) {
-        if (id == 1L) {
-            throw new BusinessException("内置管理员不允许删除");
-        }
+        protectOwner(id);
         if (mapper.softDeleteUser(id, currentUsername()) == 0) {
             throw new BusinessException("用户不存在或已删除");
         }
@@ -428,6 +433,7 @@ public class SystemManagementService {
 
     @Transactional
     public IdResponse createRole(RoleWriteRequest request) {
+        ManagementRules.check(request);
         String name = required(request.getName(), "角色名称不能为空");
         String code = required(request.getCode(), "角色编码不能为空");
         if (mapper.countRoleCode(code, null) > 0) {
@@ -448,6 +454,7 @@ public class SystemManagementService {
 
     @Transactional
     public void updateRole(Long id, RoleWriteRequest request) {
+        ManagementRules.check(request);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("name", trimToNull(request.getName()));
         row.put("dataScope", trimToNull(request.getDataScope()));
@@ -475,6 +482,7 @@ public class SystemManagementService {
 
     @Transactional
     public IdResponse createDept(DeptWriteRequest request) {
+        ManagementRules.check(request);
         String name = required(request.getName(), "部门名称不能为空");
         Long parentId = request.getParentId() == null ? 0L : request.getParentId();
         Map<String, Object> row = new LinkedHashMap<>();
@@ -482,8 +490,8 @@ public class SystemManagementService {
         row.put("ancestors", ancestorsFor(parentId));
         row.put("name", name);
         row.put("leader", request.getLeader());
-        row.put("phone", request.getPhone());
-        row.put("email", request.getEmail());
+        row.put("phone", AccountRules.contactPhone(request.getPhone()));
+        row.put("email", AccountRules.optionalEmail(request.getEmail()));
         row.put("sort", defaultInt(request.getSort(), 0));
         row.put("status", defaultInt(request.getStatus(), 1));
         mapper.insertDept(row, currentUsername());
@@ -492,13 +500,14 @@ public class SystemManagementService {
 
     @Transactional
     public void updateDept(Long id, DeptWriteRequest request) {
+        ManagementRules.check(request);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("parentId", request.getParentId());
         row.put("ancestors", request.getParentId() == null ? null : ancestorsFor(request.getParentId()));
         row.put("name", trimToNull(request.getName()));
         row.put("leader", request.getLeader());
-        row.put("phone", request.getPhone());
-        row.put("email", request.getEmail());
+        row.put("phone", AccountRules.contactPhone(request.getPhone()));
+        row.put("email", AccountRules.optionalEmail(request.getEmail()));
         row.put("sort", request.getSort());
         row.put("status", request.getStatus());
         if (mapper.updateDept(id, row, currentUsername()) == 0) {
@@ -521,6 +530,7 @@ public class SystemManagementService {
 
     @Transactional
     public IdResponse createMenu(MenuWriteRequest request) {
+        ManagementRules.checkMenu(request, true);
         String name = required(request.getName(), "菜单名称不能为空");
         Long menuId = mapper.nextMenuId();
         Map<String, Object> row = new LinkedHashMap<>();
@@ -541,6 +551,7 @@ public class SystemManagementService {
 
     @Transactional
     public void updateMenu(Long id, MenuWriteRequest request) {
+        ManagementRules.checkMenu(request, false);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("parentId", request.getParentId());
         row.put("name", trimToNull(request.getName()));
@@ -572,6 +583,7 @@ public class SystemManagementService {
 
     @Transactional
     public IdResponse createDictType(DictTypeWriteRequest request) {
+        ManagementRules.check(request);
         String dictName = required(request.getDictName(), "字典名称不能为空");
         String dictType = required(request.getDictType(), "字典类型不能为空");
         if (mapper.countDictType(dictType, null) > 0) {
@@ -588,6 +600,7 @@ public class SystemManagementService {
 
     @Transactional
     public void updateDictType(Long id, DictTypeWriteRequest request) {
+        ManagementRules.check(request);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("dictName", trimToNull(request.getDictName()));
         row.put("status", request.getStatus());
@@ -611,6 +624,7 @@ public class SystemManagementService {
 
     @Transactional
     public IdResponse createDictData(DictDataWriteRequest request) {
+        ManagementRules.check(request);
         String dictType = required(request.getDictType(), "字典类型不能为空");
         String label = required(request.getLabel(), "字典标签不能为空");
         String value = required(request.getValue(), "字典值不能为空");
@@ -629,6 +643,7 @@ public class SystemManagementService {
 
     @Transactional
     public void updateDictData(Long id, DictDataWriteRequest request) {
+        ManagementRules.check(request);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("dictType", trimToNull(request.getDictType()));
         row.put("label", trimToNull(request.getLabel()));
@@ -652,6 +667,7 @@ public class SystemManagementService {
 
     @Transactional
     public IdResponse createConfig(ConfigWriteRequest request) {
+        ManagementRules.check(request);
         String name = required(request.getName(), "参数名称不能为空");
         String key = required(request.getKey(), "参数键名不能为空");
         String value = required(request.getValue(), "参数键值不能为空");
@@ -671,6 +687,7 @@ public class SystemManagementService {
 
     @Transactional
     public void updateConfig(Long id, ConfigWriteRequest request) {
+        ManagementRules.check(request);
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("name", trimToNull(request.getName()));
         row.put("value", trimToNull(request.getValue()));
@@ -762,6 +779,10 @@ public class SystemManagementService {
     }
 
     private void replaceUserRoles(Long userId, List<Long> roleIds) {
+        // 内置超管角色只能由首次设置事务分配。
+        if (roleIds != null && roleIds.stream().anyMatch(id -> id == null || mapper.isOwnerRole(id) > 0)) {
+            throw new BusinessException("超级管理员角色不可分配");
+        }
         mapper.deleteUserRoles(userId);
         if (roleIds != null) {
             roleIds.forEach(roleId -> mapper.insertUserRole(userId, roleId));

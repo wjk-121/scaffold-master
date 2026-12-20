@@ -77,6 +77,8 @@
 .field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 /* 自身定宽的控件（分段选择器等）不被纵向 flex 拉伸成整行，避免槽右侧大片空白 */
 .field > .segmented { align-self: flex-start; max-width: 100%; }
+/* 校验信息有空间时与标题同行，窄屏或长错误允许自动换行。 */
+.field-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 6px; }
 .field-label {
   display: flex;
   align-items: center;
@@ -88,6 +90,25 @@
 .field-label .req { color: var(--red-text); font-weight: 700; }
 .field-hint { font-size: 11.5px; color: var(--ink-soft); }
 .field-error { font-size: 11.5px; color: var(--red-text); }
+
+/* 常驻说明与错误都可读。窄屏允许换行，密码等级不用颜色单独表达。 */
+.field-notes { display: flex; gap: 2px 8px; flex-wrap: wrap; justify-content: space-between; line-height: 1.4; }
+.field-notes .field-hint { color: var(--ink-muted); }
+.input-shell .input-clear.input-eye { width: 32px; height: 32px; align-items: center; justify-content: center; color: var(--ink-muted); flex: none; }
+/* Edge 在密码框聚焦后会自行增加显隐按钮，只保留组件提供的那一个。 */
+.input-shell:has(.input-eye) input::-ms-reveal { display: none; }
+/* 标签、四段强度条、等级和计数固定在同一排，窄屏只缩短中间的强度条。 */
+.password-strength { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 3px 8px; font-size: 12px; color: var(--ink-muted); --strength: var(--red); }
+.password-strength[data-score="2"] { --strength: var(--warning, #d79528); }
+.password-strength[data-score="3"] { --strength: var(--blue); }
+.password-strength[data-score="4"] { --strength: var(--leaf-text); }
+/* 建议占单独一行，沿用当前主题的说明色。留足行高，切换强度时输入框不会跳动。 */
+.strength-message { grid-column: 1 / -1; min-height: 1.45em; line-height: 1.45; color: var(--ink-soft); }
+.strength-track { display: flex; gap: 4px; }
+.strength-track i { flex: 1; height: 5px; border-radius: var(--r-xs); background: var(--line-strong); transition: background .2s ease; }
+.strength-track i.is-on { background: var(--strength); }
+.password-strength b { min-width: 4em; text-align: center; color: var(--ink); }
+.password-strength .tnum { min-width: 3em; text-align: right; }
 
 /* 输入外壳：焦点环画在外壳上，跟随圆角 */
 .input-shell {
@@ -556,58 +577,41 @@
   white-space: pre;
 }
 
-/* ── 轻提示：牌堆 ───────────────────────────────────────────── */
+/* 操作反馈从上方进入。手机避开刘海和底部键盘，浮层空白不挡点击。 */
 .toast-host {
-  --toast-h: 44px;
   position: fixed;
-  left: 50%;
-  bottom: 28px;
+  top: calc(env(safe-area-inset-top, 0px) + 18px);
+  right: 20px;
   z-index: var(--layer-toast);
-  width: min(460px, calc(100vw - 32px));
-  height: var(--toast-h);
-  translate: -50% 0;
+  width: min(390px, calc(100vw - 32px));
+  display: grid;
+  gap: 9px;
   pointer-events: none;
 }
-.toast-host:empty { display: none; }
-.toast-slot {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+@media (max-width: 640px) {
+  .toast-host { right: 50%; translate: 50% 0; top: calc(env(safe-area-inset-top, 0px) + 10px); }
+}
+/* 后台顶部留出头像和菜单的点击区，登录页没有顶栏时仍紧靠顶部。 */
+#app:has(.user-chip) .toast-host { top: calc(76px + env(safe-area-inset-top, 0px)); }
+.toast-slot { min-width: 0; pointer-events: auto; }
+.toast.m-float {
+  --signal: var(--blue);
   display: flex;
-  justify-content: center;
-  pointer-events: auto;
-  transform-origin: 50% 100%;
-  /* 牌堆：越旧越小、越靠后 */
-  transform: translateY(calc(var(--depth) * -9px)) scale(calc(1 - var(--depth) * .05));
-  opacity: calc(1 - var(--depth) * .28);
-  z-index: calc(10 - var(--depth));
-  transition: transform .42s var(--ease-premium), opacity .3s ease;
-}
-.toast-host.is-expanded .toast-slot {
-  transform: translateY(calc(var(--depth) * (var(--toast-h) + 8px) * -1));
-  opacity: 1;
-}
-.toast-slot:nth-last-child(n+4) { opacity: 0; }
-.toast-host.is-expanded .toast-slot:nth-last-child(n+4) { opacity: 1; }
-.toast {
-  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  max-width: 100%;
-  min-height: var(--toast-h);
-  padding: 8px 8px 8px 14px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 560;
+  gap: 12px;
+  padding: 7px 10px 7px 18px;
+  min-height: 48px;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--signal) 13%, var(--surface-solid));
+  border: 1px solid color-mix(in srgb, var(--signal) 42%, var(--surface-solid));
   color: var(--ink);
 }
-.toast-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.toast-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--blue); }
-.toast.tone-ok .toast-dot { background: var(--lime); box-shadow: 0 0 0 4px var(--lime-soft); }
-.toast.tone-info .toast-dot { box-shadow: 0 0 0 4px var(--blue-soft); }
-.toast.tone-danger .toast-dot { background: var(--red); box-shadow: 0 0 0 4px var(--red-soft); }
-.toast-close { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 999px; color: var(--ink-faint); flex: none; transition: background .2s ease, color .2s ease; }
+.toast.tone-ok { --signal: var(--leaf-text); }
+.toast.tone-warning, .toast.tone-partial { --signal: var(--warning, #d79528); }
+.toast.tone-danger { --signal: var(--red); }
+.toast-msg { flex: 1; min-width: 0; overflow-wrap: anywhere; max-height: 20dvh; overflow-y: auto; }
+.toast-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--signal); box-shadow: 0 0 0 4px color-mix(in srgb, var(--signal) 16%, transparent); }
+.toast-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 999px; color: var(--ink-muted); flex: none; transition: background .2s ease, color .2s ease; }
 .toast-close:hover { background: var(--hover-bg); color: var(--ink); }
 .toast-ring { overflow: visible; }
 .toast-ring circle { fill: none; stroke-width: 1.6; }

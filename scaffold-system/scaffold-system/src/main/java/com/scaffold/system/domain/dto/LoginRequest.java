@@ -1,10 +1,12 @@
 package com.scaffold.system.domain.dto;
 
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
 public class LoginRequest {
 
     @NotBlank(message = "不能为空")
+    @Size(max = 128, message = "登录账号过长")
     private String username;
 
     @NotBlank(message = "不能为空")

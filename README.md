@@ -15,14 +15,14 @@
 | --- | --- | --- |
 | `scaffold-system` | 后端 Maven 多模块工程 | Java 17+、Spring Boot 3.5、MyBatis、MySQL、Redis、JWT |
 | `scaffold-vue` | 管理后台 | Vue 3、TypeScript、Vite 6、Vue Router 4、GSAP 3，自有组件库 |
-| `scaffold-system/sql` | 首次初始化脚本 | `V1__init_schema.sql` 建表，`V2__seed_data.sql` 初始化数据 |
+| `scaffold-system/sql` | 首次初始化脚本 | `V1__init_schema.sql` 建表，`V2__seed_data.sql` 初始化角色与菜单，`V3__access.sql` 登记数据库与推送配置 |
 | `docs` | 当前架构说明 | 后端架构、前后端接口约定和前端组件架构 |
 
 当前包含工作台和 10 个管理页面；建筑、工作流模块已移除。
 
 ## 本地启动
 
-准备 JDK 17 或更新版本、Maven、Node.js 22+、MySQL 5.7+ 和 Redis；前后端依赖均使用项目现有配置。
+准备 JDK 17 或更新版本、Maven、Node.js 22+、MySQL 5.7+ 和 Redis 6.2+。前后端依赖均使用项目现有配置。
 
 后端读取进程环境变量，不会自动加载 `.env` 文件；可在 IDE 运行配置或启动终端中设置：
 
@@ -45,7 +45,7 @@ export JWT_SECRET="$(openssl rand -hex 32)"
 
 使用 IDE 时将密钥配置到运行环境。未配置或不足 32 字节时后端启动失败；保留同一密钥可让重启前的有效 token 继续验签，更换密钥会使旧 token 失效。
 
-首次创建空的 `scaffold_system` 库后，按顺序导入两份 SQL；mysql 客户端须使用 `--default-character-set=utf8mb4`，并通过 `--init-command="SET time_zone='+08:00'"` 设置会话时区。也可在 IDE 运行 `scaffold-admin` 中的 `com.scaffold.admin.util.DbInit`，该工具使用同一组 `DB_*` 变量并按版本顺序初始化；参数 `fix` 会删除整个目标库，仅在核实库名、备份且明确同意重建时使用。
+首次创建空的 `scaffold_system` 库后，按 V1、V2、V3 顺序导入三份 SQL；mysql 客户端须使用 `--default-character-set=utf8mb4`，并通过 `--init-command="SET time_zone='+08:00'"` 设置会话时区。也可在 IDE 运行 `scaffold-admin` 中的 `com.scaffold.admin.util.DbInit`，该工具使用同一组 `DB_*` 变量并按版本顺序初始化；参数 `fix` 会删除整个目标库，仅在核实库名、备份且明确同意重建时使用。
 
 ```bash
 # 在 scaffold-system 目录构建与启动后端
@@ -60,9 +60,21 @@ npm run dev
 
 浏览器访问 `http://localhost:5173`，后端本地端口为 `8080`；前端统一通过 `/api` 代理访问后端。
 
-种子库管理员为 `admin`，开发密码为 `admin123`；仅用于本地开发，接入实际环境前请修改密码并配置自己的数据库与 Redis 凭据。种子组织和用户为示例，电话留空，邮箱使用 `example.com`。验证码使用页面显示的字符。超级管理员可见全部启用且可见的已注册菜单，并拥有全部操作权限；其余种子角色默认未授予菜单，需在角色管理中分配。无可用菜单的账号登录后显示“暂未分配可用菜单”。
+### 首次使用与登录
+
+新装没有默认网页账号和密码。在服务器本机打开 [登录页](http://127.0.0.1:5173/login)，填写姓名、手机号、密码和确认密码，创建唯一的超级管理员。创建成功后使用手机号和密码登录。局域网设备在初始化完成之前只显示等待提示。只有原超管记录确实被物理移除且通过安装状态检查，才可在本机重新创建。停用、软删除、缺角色、错库或查询失败均需运维核查。
+
+旧库升级先备份并核对目标实例，单独执行 `V3__access.sql`。脚本登记现有唯一管理员，保留已有账号与密码，不能把带演示数据的旧库当作出厂库。旧版使用了不符合新规则的密码时，升级前先改成 8–16 位且不含空白的密码。原有演示账号需由负责人单独处理。新账号、重置与改密均须显式填写密码。
+
+Bark 是可选项。在服务端设置独立的环境变量 `BARK_MASTER_KEY`（用于保护设备标识的随机密钥，至少 32 个字符，需稳定保管）后，普通用户可在服务器本机登录，通过右上角头像 → Bark 推送进行绑定、测试、换绑和关闭。仅接受设备标识或官方 HTTPS 设备地址。选择测试或申请登录码时，模板会把设备标识与推送内容发送给 Bark。未配置时仍可用密码登录。超级管理员使用密码登录。
+
+只看界面时，在本机开发服务器访问 [登录交互](http://127.0.0.1:5173/login?preview=login)、[管理员初始化](http://127.0.0.1:5173/login?preview=setup) 和 [局域网等待页](http://127.0.0.1:5173/login?preview=waiting)。预览显示固定示例图，无法创建账号、发送推送或获得会话。正式构建忽略这些预览参数。
+
+本地开发代理默认将请求发往同一主机上的后端，保留 Host 并为远程来源添加限制标记。若引入其他反向代理，须先核对真实连接来源和转发策略，保证远程请求不会被识别为本机。
 
 ## 新业务模块
+
+前端功能完全适配现有通用后台管理脚手架模板，页面根据当前项目的实际业务自由增减，脚手架统一提供基础运行能力、组件、动画、视觉规范和交互规则，所有业务页面保持统一的设计语言，避免同一套系统混入多种风格。
 
 1. 先设计业务表与中文字段含义；默认包含 `create_by`、`update_by`、`create_time`、`update_time` 四个审计字段。
 2. 复用 `scaffold-common` 的返回、分页与异常，以及 `scaffold-framework` 的权限、数据权限、操作日志能力。
@@ -80,10 +92,11 @@ npm run dev
 ```bash
 # 在 scaffold-system 目录
 mvn -pl scaffold-framework -am test
+mvn -Dtest=AccessRulesTest -Dsurefire.failIfNoSpecifiedTests=false test
 mvn -pl scaffold-admin -am package -DskipTests
 ```
 
-完整后端集成测试需要配置上述环境变量并准备独立校验库：
+完整后端集成测试仍依赖专用测试账号和旧版测试数据。只对单独准备的校验库执行，出厂空库无法满足这些用例。
 
 ```bash
 # 在 scaffold-system 目录；建议用独立校验库，测试会写入夹具和日志
@@ -98,7 +111,7 @@ npm run build
 python3 scripts/session-regression.py
 ```
 
-浏览器回归脚本只创建并删除自己生成的测试角色和用户，不清空表；管理员密码可通过 `SCAFFOLD_TEST_PASSWORD` 覆盖。测试与构建成功不能代替业务页面验收。
+浏览器回归脚本只创建并删除自己生成的测试角色和用户，不清空表；测试账号按[前端回归说明](scaffold-vue/README.md)配置，在可见的浏览器内完成图形验证。测试与构建成功不能代替业务页面验收。
 
 ## 许可证
 

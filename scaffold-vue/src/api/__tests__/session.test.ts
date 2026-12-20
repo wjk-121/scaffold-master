@@ -14,24 +14,30 @@ function memoryStorage(): Storage {
   }
 }
 
-test('auth session persists token to selected storage and exposes current auth state', () => {
+test('auth session keeps tokens in session storage only and exposes current auth state', () => {
   const local = memoryStorage()
   const session = memoryStorage()
   const authSession = createAuthSession({ localStorage: local, sessionStorage: session })
 
-  authSession.save({ token: 'token-1', expiresIn: 7200 }, { username: 'admin', nickname: '周明远' }, true)
+  authSession.save({ token: 'token-1', expiresIn: 7200 }, { username: 'admin', nickname: '周明远' })
 
   assert.equal(authSession.token(), 'token-1')
   assert.equal(authSession.isAuthenticated(), true)
-  assert.equal(JSON.parse(local.getItem('scaffold.user') ?? '{}').nickname, '周明远')
-  assert.equal(session.getItem('scaffold.token'), null)
+  assert.equal(JSON.parse(session.getItem('scaffold.user') ?? '{}').nickname, '周明远')
+  assert.equal(local.getItem('scaffold.token'), null)
+  authSession.rememberAccount('user@example.com')
+  authSession.clear()
+  assert.equal(authSession.account(), 'user@example.com')
+  assert.equal(local.length, 1)
+  authSession.rememberAccount('')
+  assert.equal(local.length, 0)
 })
 
 test('auth session clears both persistent and session storages on logout', () => {
   const local = memoryStorage()
   const session = memoryStorage()
   const authSession = createAuthSession({ localStorage: local, sessionStorage: session })
-  authSession.save({ token: 'token-2', expiresIn: 7200 }, { username: 'admin', nickname: '周明远' }, false)
+  authSession.save({ token: 'token-2', expiresIn: 7200 }, { username: 'admin', nickname: '周明远' })
 
   authSession.clear()
 

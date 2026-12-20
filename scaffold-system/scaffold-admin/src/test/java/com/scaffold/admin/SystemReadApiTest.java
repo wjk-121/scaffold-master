@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         classes = ScaffoldAdminApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
-class SystemReadApiTest {
+class SystemReadApiTest extends TestAuthClient {
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
     };
@@ -168,7 +168,7 @@ class SystemReadApiTest {
                 MAP_TYPE
         );
         assertThat(configs.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(rowsOf(dataOf(configs.getBody()))).extracting(row -> row.get("key")).contains("sys.user.initPassword");
+        assertThat(rowsOf(dataOf(configs.getBody()))).extracting(row -> row.get("key")).contains("sys.index.appearance");
 
         ResponseEntity<Map<String, Object>> loginLogs = restTemplate.exchange(
                 "/api/monitor/login-logs?pageNum=1&pageSize=5&keyword=admin",
@@ -188,7 +188,7 @@ class SystemReadApiTest {
     }
 
     private String loginAsAdmin() {
-        return TestAuthClient.login(restTemplate, "admin", "admin123");
+        return loginTestUser(restTemplate, "admin", "admin123");
     }
 
     @SuppressWarnings("unchecked")

@@ -1,4 +1,4 @@
--- 本地开发示例数据；组织与用户仅供演示，电话留空，邮箱使用 example.com。
+-- 本地开发示例数据；组织信息仅供演示，电话留空，邮箱使用 example.com。
 INSERT IGNORE INTO sys_dept (id, parent_id, ancestors, dept_name, leader, phone, email, sort, status, create_by, update_by)
 VALUES
     (1, 0, '0', '云原科技集团', '周明远', '', 'hq@example.com', 1, 1, 'system', 'system'),
@@ -34,14 +34,7 @@ VALUES
     (5, '审计专员', 'auditor', 'CUSTOM', 5, 1, 0, '查看操作日志与登录日志', 'system', 'system'),
     (6, '只读访客', 'guest', 'SELF', 6, 0, 0, '仅可查看授权报表', 'system', 'system');
 
-INSERT IGNORE INTO sys_user (id, username, password, nickname, phone, email, dept_id, status, create_by, update_by)
-VALUES
-    (1, 'admin', '$2b$10$L7q28dpKkcfrrUzfvZebqe7pvxcKpaSgh7EUenf9Q5z2LiYKxDpIu', '周明远', '', 'zhoumy@example.com', 5, 1, 'system', 'system'),
-    (2, 'chensy', '$2b$10$L7q28dpKkcfrrUzfvZebqe7pvxcKpaSgh7EUenf9Q5z2LiYKxDpIu', '陈思远', '', 'chensy@example.com', 5, 1, 'system', 'system'),
-    (3, 'wumin', '$2b$10$L7q28dpKkcfrrUzfvZebqe7pvxcKpaSgh7EUenf9Q5z2LiYKxDpIu', '吴敏', '', 'wumin@example.com', 6, 1, 'system', 'system');
-
-INSERT IGNORE INTO sys_user_role (user_id, role_id) VALUES (1, 1), (2, 2), (3, 3);
-INSERT IGNORE INTO sys_user_post (user_id, post_id) VALUES (1, 3), (2, 5), (3, 6);
+-- 新安装只提供角色和菜单，首位管理员由本机页面创建，不写入任何登录账号和密码。
 
 INSERT IGNORE INTO sys_menu (id, parent_id, menu_name, menu_type, icon, path, component, permission, sort, visible, status, create_by, update_by)
 VALUES
@@ -106,8 +99,6 @@ VALUES
 
 INSERT IGNORE INTO sys_config (id, config_name, config_key, config_value, config_type, builtin, remark, create_by, update_by)
 VALUES
-    (1, '用户管理-账号初始密码', 'sys.user.initPassword', 'Yy@123456', 'Y', 1, '初始化密码', 'system', 'system'),
-    (2, '账号自助-验证码开关', 'sys.account.captchaEnabled', 'true', 'Y', 1, '是否开启登录验证码', 'system', 'system'),
     (3, '主框架-默认外观', 'sys.index.appearance', 'light', 'N', 0, '可选 light / dark / auto', 'system', 'system');
 
 -- 代码生成配置初始为空，按需导入当前数据库的真实表。

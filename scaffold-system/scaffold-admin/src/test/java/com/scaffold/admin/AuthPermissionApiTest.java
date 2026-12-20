@@ -22,7 +22,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = ScaffoldAdminApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class AuthPermissionApiTest {
+class AuthPermissionApiTest extends TestAuthClient {
     private static final ParameterizedTypeReference<Map<String, Object>> MAP = new ParameterizedTypeReference<>() {};
     @Autowired private TestRestTemplate restTemplate;
     @Autowired private JdbcTemplate jdbc;
@@ -59,7 +59,7 @@ class AuthPermissionApiTest {
     void readOnlyUserGetsFilterOptionsWithoutManagementPermissions() {
         HttpHeaders headers = headers(login(readOnlyFixture()));
         Map<String, Object> options = data(get("/api/system/users/options", headers));
-        assertThat(options).containsEntry("roles", List.of()).containsEntry("posts", List.of()).containsEntry("initPassword", "");
+        assertThat(options).containsEntry("roles", List.of()).containsEntry("posts", List.of()).doesNotContainKey("initPassword");
         assertThat((List<?>) options.get("depts")).isNotEmpty();
         assertThat(options.toString()).doesNotContain("phone", "email", "leader");
         assertThat(get("/api/system/dict/options/sys_normal_disable", headers).getStatusCode()).isEqualTo(HttpStatus.OK);
@@ -101,7 +101,7 @@ class AuthPermissionApiTest {
         return name;
     }
 
-    private String login(String username) { return TestAuthClient.login(restTemplate, username, "admin123"); }
+    private String login(String username) { return loginTestUser(restTemplate, username, "admin123"); }
     private HttpHeaders headers(String token) {
         HttpHeaders headers = new HttpHeaders(); headers.setBearerAuth(token); return headers;
     }

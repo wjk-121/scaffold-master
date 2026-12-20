@@ -1,6 +1,6 @@
 # 通用后台管理脚手架项目地图
 
-> 2026-10-11 更新。用于后续业务开发和排障；“已确认”表示代码链路已核对，运行验证记录见 `changelog.md`。数据库映射已与本地 MySQL 5.7 的真实结构及两份初始化脚本核对。
+> 2026-12-20 更新。历史核对结果保留在变更记录。新增认证路径已做编译、隔离测试和浏览器模拟检查，真实库与手机推送待联调。
 
 ## 一、项目总览
 
@@ -12,7 +12,7 @@
 - Maven 模块：`scaffold-common`、`scaffold-framework`、`scaffold-system`、`scaffold-generator`、`scaffold-admin`。
 - 包名前缀：`com.scaffold`；启动类：`scaffold-system/scaffold-admin/src/main/java/com/scaffold/admin/ScaffoldAdminApplication.java`。
 - 配置：`scaffold-system/scaffold-admin/src/main/resources/application.yml`、`application-dev.yml`；前端代理：`scaffold-vue/vite.config.ts`。
-- 数据库初始化：`scaffold-system/sql/V1__init_schema.sql`、`V2__seed_data.sql`；开发工具：`scaffold-admin/src/main/java/com/scaffold/admin/util/DbInit.java`。
+- 数据库初始化：`scaffold-system/sql/V1__init_schema.sql`、`V2__seed_data.sql`、`V3__access.sql`。开发工具：`scaffold-admin/src/main/java/com/scaffold/admin/util/DbInit.java`。
 - 入口规范：`README.md`、`AGENTS.md`、`DESIGN.md`；建筑与工作流已移除。
 
 ## 二、业务术语词典
@@ -33,15 +33,15 @@
 
 下列后端业务路径均相对于 `scaffold-system`，前端路径均相对于 `scaffold-vue/src`。
 
-| 后端模块 | Controller | Service | Mapper / 表 | 来源 |
-| --- | --- | --- | --- | --- |
-| 认证与路由 | `scaffold-system/src/main/java/com/scaffold/system/controller/AuthController.java` | 同包域 `service/AuthService.java`、`SystemPermissionResolver.java` | `mapper/AuthMapper.java`；用户、角色、菜单及关联表、登录日志 | 已确认 |
-| 用户、角色、组织、菜单、字典、参数 | `scaffold-system/src/main/java/com/scaffold/system/controller/SystemManagementController.java` | `service/SystemManagementService.java` | `mapper/SystemManagementMapper.java`；各 `sys_*` 管理表 | 已确认 |
-| 工作台 | `scaffold-system/src/main/java/com/scaffold/system/controller/DashboardController.java` | `service/DashboardService.java` | `mapper/DashboardMapper.java`；用户、角色、两类日志 | 已确认 |
-| 日志查询、导出与清理 | `scaffold-system/src/main/java/com/scaffold/system/controller/MonitorController.java` | `service/SystemManagementService.java` | `mapper/SystemManagementMapper.java`；两类日志 | 已确认 |
-| 日志统计与当日泳道 | 同上 | `service/MonitorStatsService.java` | `mapper/MonitorStatsMapper.java`；两类日志（只读） | 已确认 |
-| 代码生成 | `scaffold-generator/src/main/java/com/scaffold/generator/controller/GeneratorController.java` | `service/GeneratorService.java` | `mapper/GeneratorMapper.java`；`information_schema`、两张生成配置表 | 已确认 |
-| 健康检查 | `scaffold-admin/src/main/java/com/scaffold/admin/controller/HealthController.java` | 无独立业务服务 | 无数据库写入 | 已确认 |
+| 后端模块                           | Controller                                                   | Service                                                      | Mapper / 表                                                  | 来源   |
+| ---------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------ | ------ |
+| 认证与路由                         | `scaffold-system/src/main/java/com/scaffold/system/controller/AuthController.java` | 同包域 `service/AuthService.java`、`SystemPermissionResolver.java` | `mapper/AuthMapper.java`；用户、角色、菜单及关联表、登录日志 | 已确认 |
+| 用户、角色、组织、菜单、字典、参数 | `scaffold-system/src/main/java/com/scaffold/system/controller/SystemManagementController.java` | `service/SystemManagementService.java`                       | `mapper/SystemManagementMapper.java`；各 `sys_*` 管理表      | 已确认 |
+| 工作台                             | `scaffold-system/src/main/java/com/scaffold/system/controller/DashboardController.java` | `service/DashboardService.java`                              | `mapper/DashboardMapper.java`；用户、角色、两类日志          | 已确认 |
+| 日志查询、导出与清理               | `scaffold-system/src/main/java/com/scaffold/system/controller/MonitorController.java` | `service/SystemManagementService.java`                       | `mapper/SystemManagementMapper.java`；两类日志               | 已确认 |
+| 日志统计与当日泳道                 | 同上                                                         | `service/MonitorStatsService.java`                           | `mapper/MonitorStatsMapper.java`；两类日志（只读）           | 已确认 |
+| 代码生成                           | `scaffold-generator/src/main/java/com/scaffold/generator/controller/GeneratorController.java` | `service/GeneratorService.java`                              | `mapper/GeneratorMapper.java`；`information_schema`、两张生成配置表 | 已确认 |
+| 健康检查                           | `scaffold-admin/src/main/java/com/scaffold/admin/controller/HealthController.java` | 无独立业务服务                                               | 无数据库写入                                                 | 已确认 |
 
 | 前端功能 | 路由 | 页面文件 | API 文件 / 后端模块 | 来源 |
 | --- | --- | --- | --- | --- |
@@ -75,7 +75,15 @@
 
 ## 四、场景剧本
 
+**首次进入**　`Login.vue` → `composables/access.ts` → `AccessController` → `InstallationService` → `InstallationMapper`。安装记录与唯一管理员由 `sys_installation` 维护，普通用户接口禁止修改。预览入口不调用后端。
+
+**手机登录与推送设置**　`Login.vue` 或 `Topbar.vue` → `BarkDialog.vue` → `api/auth.ts` → `AccessController` → `BarkService`。设备绑定保存于 `sys_bark_binding`，一次性验证码使用 Redis，`BarkGateway` 负责发送。
+
 **登录与切换账号**：`Login.vue` → `authApi.login` → `AuthController.login` → `AuthService.login` → `AuthMapper` 校验账号、写登录日志 → `JwtService` 生成独立 token、`TokenStore` 写 Redis → `/auth/me` 取角色和权限 → `/auth/routes` 取菜单 → `router/index.ts` 注册页面；退出同步清除会话、菜单、路由和引用缓存，旧请求以会话版本判定是否仍可写回。
+
+**表单校验**　账号入口使用 `utils/credentials.ts` 和 `composables/access.ts`。管理弹窗通过 `composables/formValidation.ts` 调用 `utils/validate.ts`，将错误交给 `Field` 和 `TextInput` 显示。`FormDialog` 在提交后定位第一项错误。
+
+**后台复核**　`AccountRules` 检查账号、姓名、联系方式和密码。`ManagementRules` 检查后台管理表单，`SortNumberReader` 防止排序小数被截断。通用文本检查由 `scaffold-common` 中的 `FormText` 提供，供系统管理和代码生成模块复用。
 
 **新增用户**：`Users.vue` → `/system/users/options` 取引用选项 → `FormDialog` 校验 → `systemApi.users.create` → `SystemManagementController.createUser` → `SystemManagementService.createUser` → 用户表与角色、岗位关联表 → 列表重载；操作日志由公共切面记录。
 
@@ -96,6 +104,8 @@
 | 功能 | 方法与路径 | Controller | 来源 |
 | --- | --- | --- | --- |
 | 健康检查 | `GET /health` | `HealthController` | 已确认 |
+| 安装状态、首次创建 | `GET /auth/setup`、`POST /auth/setup` | `AccessController` | 仅本机可创建 |
+| 手机登录、推送设置 | `POST /auth/bark/code`、`POST /auth/bark/login`、`GET /auth/bark`、`PUT /auth/bark` | `AccessController` | 设置须登录，修改限本机 |
 | 验证码 / 登录 / 退出 | `GET /auth/captcha`、`POST /auth/login`、`POST /auth/logout` | `AuthController` | 已确认 |
 | 用户、路由、修改密码 | `GET /auth/me`、`GET /auth/routes`、`PUT /auth/password` | 同上 | 已确认 |
 | 工作台 | `GET /dashboard/summary`（含 `trendPrev`、`dailyOps`；`stats` 含 `menus` 菜单项、`depts` 部门数） | `DashboardController` | 已确认 |
@@ -151,14 +161,14 @@
 
 - 超级管理员角色编码为 `super_admin`，后端操作权限直接放行，菜单按启用和显示状态读取。
 - 业务字典选项仅需已登录；字典管理数据和写入仍使用对应权限。
-- 用户引用选项要求 `system:user:list`；只读用户不接收角色、岗位及初始密码选项，也不接收部门联系人信息。
+- 用户引用选项要求 `system:user:list`；只读用户不接收角色、岗位选项和部门联系人信息，所有用户均不接收初始密码。
 - 数据范围：`ALL` 全部、`DEPT_AND_CHILD` 本部门及下级、`DEPT` 本部门、`SELF` 本人、`CUSTOM` 自选部门。
 
 ## 九、特殊机制备忘
 
 - Redis token key 前缀为 `auth:token:`；退出删除当前 token，每次登录的 JWT 带独立 ID。
 - JWT 签名密钥读取必填环境变量 `JWT_SECRET`，UTF-8 编码至少 32 字节且不能全为空白；缺失或长度不足时阻止启动。
-- 验证码保存在 Redis、验证时消费；当前开发底座接口返回四位字符供页面显示。
+- 验证码保存在 Redis、验证时消费；接口仅返回图片与题目标识。
 - `session.ts` 统一管理 localStorage / sessionStorage；会话清理两处都清，外观设置独立保留。
 - `sessionVersion` 阻止旧菜单 / 用户请求写回；旧 token 的 401 不能清除新账号会话。
 - 字典、部门缓存随账号切换清除；列表以请求序号避免晚到结果覆盖新查询。

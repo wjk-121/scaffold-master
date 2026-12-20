@@ -8,7 +8,8 @@ import { systemApi } from '@/api'
 import { useListPage } from '@/composables/list'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
-import { pattern, required, validate } from '@/utils/validate'
+import { useFormValidation } from '@/composables/formValidation'
+import { configKey, configValue, maxLength, remark, required, title } from '@/utils/validate'
 import { useViewMode } from '@/composables/view'
 import { hasPermission } from '@/directives/permission'
 import { floatBarEnter, floatBarLeave, revealCascade, settlePop } from '@/composables/motion'
@@ -92,7 +93,15 @@ function setValue(row: ConfigRow, value: string | number | boolean | null) {
   failed.value.delete(row.id)
 }
 const changes = computed(() => all.value.filter(r => r.id in drafts).map(r => ({ row: r, from: r.value, to: drafts[r.id] })))
-const invalid = computed(() => changes.value.filter(c => !c.to.trim()).map(c => c.row.id))
+// 面板可以同时改多项，筛选隐藏的草稿也必须检查。与弹窗共用参数值规则。
+const panelErrors = computed(() => {
+  const issues = new Map<number, string>()
+  for (const { row, to } of changes.value) {
+    const message = configValue(to)
+    if (message) issues.set(row.id, message)
+  }
+  return issues
+})
 
 function discard() {
   Object.keys(drafts).forEach(id => delete drafts[Number(id)])
@@ -101,7 +110,14 @@ function discard() {
 }
 
 async function commit() {
-  if (invalid.value.length) { pushToast('参数值不能为空', 'danger'); return }
+  if (panelErrors.value.size) {
+    filter.value = ''
+    showDiff.value = false
+    pushToast('请先检查标出的参数值', 'warning')
+    await nextTick()
+    body.value?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus()
+    return
+  }
   committing.value = true
   const done: number[] = []
   const bad = new Set<number>()
@@ -143,27 +159,28 @@ const emptyForm = (): ConfigForm => ({ name: '', key: '', value: '', builtin: fa
 const dialog = ref(false)
 const saving = ref(false)
 const form = reactive<ConfigForm>(emptyForm())
-const errors = ref<Partial<Record<keyof ConfigForm, string>>>({})
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form, () => ({
+  name: [required('请输入参数名称'), title],
+  key: [required('请输入参数键名'), maxLength(100), configKey],
+  value: [configValue],
+  remark: [remark],
+}))
 
 function openCreate() {
   Object.assign(form, emptyForm(), { id: undefined })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 function openEdit(row: ConfigRow) {
   Object.assign(form, { id: row.id, name: row.name, key: row.key, value: row.value, builtin: row.builtin, remark: row.remark ?? '' })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 async function submit() {
-  errors.value = validate(form, {
-    name: [required('请输入参数名称')],
-    key: [required('请输入参数键名'), pattern(/^[A-Za-z][\w.-]*$/, '字母开头，仅含字母、数字、点、下划线')],
-    value: [required('请输入参数值')],
-  })
-  if (Object.keys(errors.value).length) return
+  if (!checkForm()) return
   saving.value = true
   const payload = { name: form.name.trim(), key: form.key.trim(), value: form.value, type: form.builtin ? 'Y' : 'N', builtin: form.builtin, remark: form.remark }
   try {
@@ -199,7 +216,7 @@ async function remove(row: ConfigRow) {
 </script>
 
 <template>
-  <ListPage title="参数配置" desc="以键值对维护系统运行参数，如账号初始密码、验证码开关等。" table-title="参数列表" :list="list" :columns="columns" :min-width="900" :alt-view="view === 'panel'">
+  <ListPage title="参数配置" desc="以键值对维护系统运行参数，如默认外观等。" table-title="参数列表" :list="list" :columns="columns" :min-width="900" :alt-view="view === 'panel'">
     <template #alt>
       <div class="settings">
         <aside class="settings-nav m-surface">
@@ -235,12 +252,13 @@ async function remove(row: ConfigRow) {
                 </template>
                 <Switch v-else-if="item.kind.kind === 'boolean'" :model-value="valueOf(item.row) === 'true'" :label="valueOf(item.row) === 'true' ? '开启' : '关闭'" @update:model-value="setValue(item.row, $event)" />
                 <Segmented v-else-if="item.kind.kind === 'choice'" :model-value="valueOf(item.row)" :label="item.title" :options="item.kind.options.map(o => ({ label: CHOICE_LABEL[o] ?? o, value: o }))" @update:model-value="setValue(item.row, $event)" />
-                <TextInput v-else-if="item.kind.kind === 'number'" class="settings-number" type="number" :model-value="valueOf(item.row)" @update:model-value="setValue(item.row, $event)" />
-                <TextInput v-else :type="item.kind.kind === 'secret' && !revealed.has(item.row.id) ? 'password' : 'text'" :model-value="valueOf(item.row)" :invalid="invalid.includes(item.row.id)" autocomplete="off" @update:model-value="setValue(item.row, $event)" />
+                <TextInput v-else-if="item.kind.kind === 'number'" class="settings-number" type="number" :invalid="panelErrors.has(item.row.id)" :model-value="valueOf(item.row)" @update:model-value="setValue(item.row, $event)" />
+                <TextInput v-else :type="item.kind.kind === 'secret' && !revealed.has(item.row.id) ? 'password' : 'text'" :model-value="valueOf(item.row)" :invalid="panelErrors.has(item.row.id)" autocomplete="off" @update:model-value="setValue(item.row, $event)" />
                 <IconButton v-if="!item.locked && item.kind.kind === 'secret'" name="eye" :label="revealed.has(item.row.id) ? '隐藏参数值' : '显示参数值'" small @click="toggleReveal(item.row.id)" />
               </div>
               <div v-if="item.row.id in drafts" class="settings-was">
-                <span>原值 <s class="mono">{{ displayValue(item, item.row.value) }}</s></span>
+                <span v-if="panelErrors.has(item.row.id)" class="field-error" role="alert">{{ panelErrors.get(item.row.id) }}</span>
+                <span v-else>原值 <s class="mono">{{ displayValue(item, item.row.value) }}</s></span>
                 <button type="button" class="settings-undo" @click="setValue(item.row, item.row.value)">撤销</button>
               </div>
             </div>
@@ -293,16 +311,16 @@ async function remove(row: ConfigRow) {
 
     <FormDialog :open="dialog" :title="form.id ? '编辑参数' : '新增参数'" :saving="saving" @close="dialog = false" @submit="submit">
       <Field label="参数名称" required :error="errors.name">
-        <TextInput v-model="form.name" placeholder="如：账号初始密码" :invalid="!!errors.name" />
+        <TextInput v-model="form.name" placeholder="例如 主框架-默认外观" :invalid="!!errors.name" />
       </Field>
       <Field label="参数键名" required :error="errors.key">
-        <TextInput v-model="form.key" placeholder="如：sys.user.initPassword" :invalid="!!errors.key" :disabled="form.builtin && Boolean(form.id)" />
+        <TextInput v-model="form.key" placeholder="如 sys.index.appearance" :invalid="!!errors.key" :disabled="form.builtin && Boolean(form.id)" />
       </Field>
       <Field label="参数值" required :error="errors.value" span>
         <TextInput v-model="form.value" :invalid="!!errors.value" />
       </Field>
-      <Field label="备注" span>
-        <TextInput v-model="form.remark" multiline :rows="2" placeholder="参数用途说明" :maxlength="200" />
+      <Field label="备注" span :error="errors.remark" hint="最多 200 个字符，支持换行">
+        <TextInput v-model="form.remark" multiline :rows="2" placeholder="参数用途说明" :invalid="!!errors.remark" />
       </Field>
       <Field label="系统内置" group hint="内置参数不可删除，键名不可修改">
         <Switch v-model="form.builtin" :label="form.builtin ? '是' : '否'" />

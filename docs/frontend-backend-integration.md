@@ -37,6 +37,20 @@
 
 ## 登录与权限
 
+所有路径均以 `/api` 开头。先请求安装状态，只有服务端明确允许时才显示初始化页。
+
+| 入口 | 输入与返回 | 约束 |
+| --- | --- | --- |
+| GET /auth/setup | `ready` 已完成初始化、`local` 本机访问、`bark` 渠道已启用 | 检查失败展示重试，禁止推断为空库 |
+| POST /auth/setup | `name` 姓名、`phone` 手机号、`password` 密码、`confirmation` 确认密码 | 仅本机，创建成功后用手机号重新登录。业务码 409 表示另一窗口已创建 |
+| GET /auth/captcha | `image` PNG 图片、`uuid` 题目标识 | 5 分钟有效，校验一次即消费 |
+| POST /auth/bark/code | `username` 登录标识、`captcha` 图中字符、`captchaUuid` 题目标识 | 先检查 120 秒间隔。对未绑定、账号不存在或推送失败使用同一申请提示 |
+| POST /auth/bark/login | `username` 登录标识、`code` 手机收到的 6 位数字 | 普通账号使用，5 分钟有效，连续输错 5 次作废，成功一次即失效 |
+| GET /auth/bark | `enabled` 渠道已启用、`local` 可在本机操作、`mask` 设备标识末四位 | 登录后仅查看本人 |
+| PUT /auth/bark | `password` 当前密码、`key` 设备标识或官方设备地址、`action` 操作 | 本机本人确认。save 保存，test 测试，remove 关闭。返回更新后的状态 |
+
+浏览器勾选记住账号仅持久保存登录标识。登录凭证随当前标签页保存，注销时清理。首次设置、修改、重置及新建用户的密码为 8–16 个字符，不含空白或控制字符。
+
 登录请求包含 `username`（账号）、`password`（密码）、`captcha`（验证码字符）、`captchaUuid`（验证码标识）。成功返回 `token`（会话凭据）、`expiresIn`（有效秒数）；后续请求附加 Bearer token。
 
 `/auth/me` 返回当前用户、启用角色与权限，`/auth/routes` 返回授权菜单树。前端仅对 `COMPONENT_MAP` 注册的组件生成可见导航和页面路由，无菜单进入 `/no-access`；直接访问未授权页面不加载对应业务页面。
@@ -49,7 +63,7 @@
 
 用户列表行的 `lastLogin`（最近登录时间）取自 `sys_user.last_login_time`，登录成功时写入；岗位、角色列表的 `userCount`（在岗 / 持有人数）只计未删除用户。
 
-`users/options` 返回 `depts`（部门树）、`roles`（角色选项）、`posts`（岗位选项）、`initPassword`（初始化密码）。只读用户仅得到不含联系人信息的部门结构；编辑选项与密码按用户操作权限返回。
+`users/options` 返回 `depts`（部门树）、`roles`（可分配的角色）、`posts`（岗位）。只读用户仅得到部门结构。接口不返回初始密码，用户列表中的 `protectedAccount` 表示受保护账号。
 
 字典业务选项返回 `label`（显示文字）、`value`（存储值）、`tone`（标签语义色）、`def`（默认标记）、`status`（状态），仅包含启用的类型和条目。管理页读取完整字典数据仍要求 `system:dict:list`。
 
@@ -114,6 +128,6 @@
 
 ## 验证入口
 
-后端集成测试通过真实验证码契约登录，覆盖认证、接口权限、数据范围、管理写入、日志、日志统计与泳道、工作台与生成器；前端单测验证统一请求与契约。`scaffold-vue/scripts/session-regression.py` 验证浏览器中的旧请求晚到、慢退出、低权限与无菜单账号。
+后端集成测试需要独立测试数据，测试类从隔离 Redis 核对本次题目的答案进行登录，覆盖认证、接口权限、数据范围、管理写入、日志、日志统计与泳道、工作台与生成器；前端单测验证统一请求与契约。`scaffold-vue/scripts/session-regression.py` 验证浏览器中的旧请求晚到、慢退出、低权限与无菜单账号。
 
 测试使用独立本地数据库；变更公共能力后补受影响页面的实际操作验证。

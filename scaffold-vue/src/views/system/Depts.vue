@@ -11,7 +11,8 @@ import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 import { collectDeptIds, reloadDepts } from '@/composables/dept'
 import type { Dept } from '@/data'
-import { email, phone, required, validate } from '@/utils/validate'
+import { useFormValidation } from '@/composables/formValidation'
+import { contactPhone, email, required, sortOrder, title } from '@/utils/validate'
 
 const list = useTreeListPage<Dept, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
@@ -83,20 +84,27 @@ interface DeptForm {
   leader: string | null
   phone: string
   email: string
-  sort: number | null
+  sort: string | number | null
   status: number
 }
 const emptyForm = (parent?: Dept): DeptForm => ({ parentId: parent?.id ?? 0, name: '', leader: null, phone: '', email: '', sort: 10, status: 1 })
 const dialog = ref(false)
 const saving = ref(false)
 const form = reactive<DeptForm>(emptyForm())
-const errors = ref<Partial<Record<keyof DeptForm, string>>>({})
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form, () => ({
+  name: [required('请输入部门名称'), title],
+  parentId: [v => v === null ? '请选择上级部门' : undefined],
+  phone: [contactPhone],
+  email: [email],
+  sort: [sortOrder],
+}))
 const excludeIds = ref<number[]>([])
 
 function openCreate(parent?: Dept) {
   Object.assign(form, emptyForm(parent), { id: undefined })
   excludeIds.value = []
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
@@ -106,26 +114,20 @@ function openEdit(row: Dept) {
     phone: row.phone ?? '', email: row.email ?? '', sort: row.sort ?? 0, status: row.status,
   })
   excludeIds.value = collectDeptIds(row)
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 async function submit() {
-  errors.value = validate(form, {
-    name: [required('请输入部门名称')],
-    parentId: [v => (v === null ? '请选择上级部门' : undefined)],
-    phone: [phone],
-    email: [email],
-  })
-  if (Object.keys(errors.value).length) return
+  if (!checkForm()) return
   saving.value = true
   const payload = {
     parentId: form.parentId ?? 0,
     name: form.name.trim(),
     leader: form.leader ?? '',
-    phone: form.phone,
-    email: form.email,
-    sort: form.sort ?? 0,
+    phone: form.phone.trim(),
+    email: form.email.trim(),
+    sort: Number(form.sort ?? 0),
     status: form.status,
   }
   try {
@@ -260,14 +262,14 @@ async function remove(row: Dept) {
       <Field label="负责人">
         <UserSelect v-model="form.leader" value-key="nickname" placeholder="选择负责人" />
       </Field>
-      <Field label="联系电话" :error="errors.phone">
+      <Field label="联系电话" hint="可填写手机号或座机，如 010-12345678" :error="errors.phone">
         <TextInput v-model="form.phone" type="tel" placeholder="选填" :invalid="!!errors.phone" />
       </Field>
       <Field label="邮箱" :error="errors.email">
-        <TextInput v-model="form.email" type="email" placeholder="选填" :invalid="!!errors.email" />
+        <TextInput v-model="form.email" inputmode="email" placeholder="选填" :invalid="!!errors.email" />
       </Field>
-      <Field label="显示排序">
-        <TextInput v-model="form.sort" type="number" />
+      <Field label="显示排序" :error="errors.sort" hint="填非负整数，留空按 0 排序">
+        <TextInput v-model="form.sort" inputmode="numeric" :invalid="!!errors.sort" />
       </Field>
       <Field label="部门状态" group>
         <Switch :model-value="form.status === 1" :label="form.status === 1 ? '正常' : '停用'" @update:model-value="form.status = $event ? 1 : 0" />

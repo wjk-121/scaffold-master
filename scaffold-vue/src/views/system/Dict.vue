@@ -10,7 +10,8 @@ import { useListPage } from '@/composables/list'
 import { confirm } from '@/composables/confirm'
 import { invalidateDict } from '@/composables/dict'
 import { pushToast, toastError } from '@/composables/toast'
-import { pattern, required, validate } from '@/utils/validate'
+import { useFormValidation } from '@/composables/formValidation'
+import { lowerCode, maxLength, remark, required, sortOrder, textRule, title } from '@/utils/validate'
 
 interface TypeRow { id: number; dictName: string; dictType: string; status: number; remark?: string; createTime: string }
 interface DataRow { id: number; label: string; value: string; tone?: string; sort: number; def: boolean; status: number; remark?: string }
@@ -61,26 +62,27 @@ interface TypeForm { id?: number; dictName: string; dictType: string; status: nu
 const typeDialog = ref(false)
 const typeSaving = ref(false)
 const typeForm = reactive<TypeForm>({ dictName: '', dictType: '', status: 1, remark: '' })
-const typeErrors = ref<Partial<Record<keyof TypeForm, string>>>({})
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors: typeErrors, reset: resetTypeErrors, check: checkType } = useFormValidation(typeForm, () => ({
+  dictName: [required('请输入字典名称'), title],
+  dictType: [required('请输入字典类型'), maxLength(100), lowerCode],
+  remark: [remark],
+}))
 
 function openTypeCreate() {
   Object.assign(typeForm, { id: undefined, dictName: '', dictType: '', status: 1, remark: '' })
-  typeErrors.value = {}
+  resetTypeErrors()
   typeDialog.value = true
 }
 
 function openTypeEdit(row: TypeRow) {
   Object.assign(typeForm, { id: row.id, dictName: row.dictName, dictType: row.dictType, status: row.status, remark: row.remark ?? '' })
-  typeErrors.value = {}
+  resetTypeErrors()
   typeDialog.value = true
 }
 
 async function submitType() {
-  typeErrors.value = validate(typeForm, {
-    dictName: [required('请输入字典名称')],
-    dictType: [required('请输入字典类型'), pattern(/^[a-z][a-z0-9_]*$/, '小写字母开头，仅含小写字母、数字、下划线')],
-  })
-  if (Object.keys(typeErrors.value).length) return
+  if (!checkType()) return
   typeSaving.value = true
   const payload = { dictName: typeForm.dictName.trim(), dictType: typeForm.dictType.trim(), status: typeForm.status, remark: typeForm.remark }
   try {
@@ -143,35 +145,39 @@ async function loadItems() {
   }
 }
 
-interface DataForm { id?: number; label: string; value: string; tone: string; sort: number | null; def: boolean; status: number; remark: string }
+interface DataForm { id?: number; label: string; value: string; tone: string; sort: string | number | null; def: boolean; status: number; remark: string }
 const dataDialog = ref(false)
 const dataSaving = ref(false)
 const dataForm = reactive<DataForm>({ label: '', value: '', tone: 'neutral', sort: 1, def: false, status: 1, remark: '' })
-const dataErrors = ref<Partial<Record<keyof DataForm, string>>>({})
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors: dataErrors, reset: resetDataErrors, check: checkData } = useFormValidation(dataForm, () => ({
+  label: [required('请输入标签'), textRule(100)],
+  value: [required('请输入键值'), textRule(100)],
+  sort: [sortOrder],
+}))
 /** 表单所属字典类型：抽屉与样本册共用同一套字典数据表单 */
 const dataTarget = ref<TypeRow | null>(null)
 
 function openDataCreate(type?: TypeRow) {
   dataTarget.value = type ?? current.value
   Object.assign(dataForm, { id: undefined, label: '', value: '', tone: 'neutral', sort: items.value.length + 1, def: false, status: 1, remark: '' })
-  dataErrors.value = {}
+  resetDataErrors()
   dataDialog.value = true
 }
 
 function openDataEdit(row: DataRow, type?: TypeRow) {
   dataTarget.value = type ?? current.value
   Object.assign(dataForm, { id: row.id, label: row.label, value: row.value, tone: row.tone || 'neutral', sort: row.sort, def: row.def, status: row.status, remark: row.remark ?? '' })
-  dataErrors.value = {}
+  resetDataErrors()
   dataDialog.value = true
 }
 
 async function submitData() {
   const target = dataTarget.value
   if (!target) return
-  dataErrors.value = validate(dataForm, { label: [required('请输入标签')], value: [required('请输入键值')] })
-  if (Object.keys(dataErrors.value).length) return
+  if (!checkData()) return
   dataSaving.value = true
-  const payload = { dictType: target.dictType, label: dataForm.label.trim(), value: dataForm.value.trim(), tone: dataForm.tone, sort: dataForm.sort ?? 0, def: dataForm.def, status: dataForm.status, remark: dataForm.remark }
+  const payload = { dictType: target.dictType, label: dataForm.label.trim(), value: dataForm.value.trim(), tone: dataForm.tone, sort: Number(dataForm.sort ?? 0), def: dataForm.def, status: dataForm.status, remark: dataForm.remark }
   try {
     if (dataForm.id) await systemApi.dictData.update(dataForm.id, payload)
     else await systemApi.dictData.create(payload)
@@ -249,8 +255,8 @@ async function removeData(row: DataRow) {
       <Field label="字典类型" required :error="typeErrors.dictType" hint="前端按此编码引用">
         <TextInput v-model="typeForm.dictType" placeholder="如：sys_user_sex" :invalid="!!typeErrors.dictType" />
       </Field>
-      <Field label="备注" span>
-        <TextInput v-model="typeForm.remark" multiline :rows="2" placeholder="字典用途说明" :maxlength="200" />
+      <Field label="备注" span :error="typeErrors.remark" hint="最多 200 个字符，支持换行">
+        <TextInput v-model="typeForm.remark" multiline :rows="2" placeholder="字典用途说明" :invalid="!!typeErrors.remark" />
       </Field>
       <Field label="状态" group>
         <Switch :model-value="typeForm.status === 1" :label="typeForm.status === 1 ? '正常' : '停用'" @update:model-value="typeForm.status = $event ? 1 : 0" />
@@ -293,8 +299,8 @@ async function removeData(row: DataRow) {
       <Field label="标签样式">
         <Select v-model="dataForm.tone" :options="TONES" />
       </Field>
-      <Field label="显示排序">
-        <TextInput v-model="dataForm.sort" type="number" />
+      <Field label="显示排序" :error="dataErrors.sort" hint="填非负整数，留空按 0 排序">
+        <TextInput v-model="dataForm.sort" inputmode="numeric" :invalid="!!dataErrors.sort" />
       </Field>
       <Field label="预览" group>
         <div style="height: var(--control-h); display: flex; align-items: center"><Tag :tone="dataForm.tone" dot>{{ dataForm.label || '标签' }}</Tag></div>

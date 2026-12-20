@@ -28,25 +28,43 @@ public class AuthService {
     private static final String SUPER_ADMIN = "super_admin";
 
     private final AuthMapper authMapper;
+    private final InstallationService installation;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final TokenStore tokenStore;
 
-    public AuthService(AuthMapper authMapper, PasswordEncoder passwordEncoder, JwtService jwtService, TokenStore tokenStore) {
+    public AuthService(AuthMapper authMapper, PasswordEncoder passwordEncoder, JwtService jwtService, TokenStore tokenStore, InstallationService installation) {
+        this.installation = installation;
         this.authMapper = authMapper;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.tokenStore = tokenStore;
     }
 
+    public AuthUserRow findLogin(String input) {
+        installation.requireReady();
+        List<AuthUserRow> matches = authMapper.findLogin(AccountRules.account(input));
+        return matches.size() == 1 ? matches.get(0) : null;
+    }
+
+    List<String> currentRoles(AuthUserRow user) {
+        return authMapper.selectRoleCodes(user.getId());
+    }
+
     public LoginResponse login(LoginRequest request) {
-        AuthUserRow user = authMapper.selectUserByUsername(request.getUsername());
+        AccountRules.password(request.getPassword());
+        AuthUserRow user = findLogin(request.getUsername());
         if (user == null || !passwordEncoder.matches(request.getPassword(), user.getPassword())) {
-            authMapper.insertLoginLog(request.getUsername(), 0, "账号或密码错误");
+            authMapper.insertLoginLog(user == null ? "unknown" : user.getUsername(), 0, "账号或密码错误");
             throw new BusinessException("账号或密码错误");
         }
+        return signIn(user);
+    }
+
+    // 两种登录方式在这里会合，统一检查停用状态、签发登录凭证并记日志。
+    LoginResponse signIn(AuthUserRow user) {
         if (user.getStatus() == null || user.getStatus() != 1) {
-            authMapper.insertLoginLog(request.getUsername(), 0, "账号已停用");
+            authMapper.insertLoginLog(user.getUsername(), 0, "账号已停用");
             throw new BusinessException("账号已停用");
         }
         String token = jwtService.generateToken(user.getId(), user.getUsername());
@@ -90,9 +108,10 @@ public class AuthService {
 
     public void changePassword(ChangePasswordRequest request) {
         AuthUserRow user = currentUserRow();
-        if (!passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
+        if (!passwordEncoder.matches(AccountRules.currentPassword(request.getOldPassword()), user.getPassword())) {
             throw new BusinessException("旧密码不正确");
         }
+        AccountRules.password(request.getNewPassword());
         if (passwordEncoder.matches(request.getNewPassword(), user.getPassword())) {
             throw new BusinessException("新密码不能与旧密码一致");
         }
@@ -102,7 +121,14 @@ public class AuthService {
         }
     }
 
-    private AuthUserRow currentUserRow() {
+    /** 改绑推送通道时先让本人确认当前密码。 */
+    public AuthUserRow verifyCurrent(String password) {
+        AuthUserRow user = currentUserRow();
+        if (!passwordEncoder.matches(AccountRules.currentPassword(password), user.getPassword())) throw new BusinessException("当前密码不正确");
+        return user;
+    }
+
+    AuthUserRow currentUserRow() {
         String username = String.valueOf(SecurityContextHolder.getContext().getAuthentication().getPrincipal());
         AuthUserRow user = authMapper.selectUserByUsername(username);
         if (user == null || user.getStatus() == null || user.getStatus() != 1) {

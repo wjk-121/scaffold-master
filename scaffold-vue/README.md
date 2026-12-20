@@ -13,7 +13,11 @@ npm run build
 
 默认地址为 `http://localhost:5173`，`/api` 代理到 `http://localhost:8080`，可通过 `VITE_API_PROXY_TARGET` 指定其他本地后端。后端与数据库准备见 [根目录 README](../README.md)。
 
-种子管理员 `admin` 的开发密码为 `admin123`，验证码必须使用当前页面显示的字符。非管理员菜单来自角色授权；无菜单账号显示明确的权限分配提示。
+首次使用请在本机完成超级管理员初始化。未连接后端时，可在开发服务器使用 `/login?preview=login`、`/login?preview=setup` 和 `/login?preview=waiting` 查看密码与 Bark 登录、首次设置和等待页。预览只做本地校验，示例验证码不产生会话。
+
+前端功能完全适配现有通用后台管理脚手架模板，页面根据当前项目的实际业务自由增减，脚手架统一提供基础运行能力、组件、动画、视觉规范和交互规则，所有业务页面保持统一的设计语言，避免同一套系统混入多种风格。
+
+密码输入使用 `PasswordField`，显隐和中文输入由 `TextInput` 处理。字段内显示示例，`Field` 的 `hint` 放常驻说明，`inline-error` 将错误放到标题旁。账号与密码规则集中于 `utils/credentials.ts`。提交失败可用 `nudgeInvalid` 聚焦并轻晃一次，系统减少动效时仅聚焦。消息统一由 `pushToast` 发出。
 
 ## 目录
 
@@ -46,7 +50,7 @@ npm run build
 python3 scripts/session-regression.py
 ```
 
-建议连接独立本地校验库；脚本创建并删除自身的角色 / 用户夹具，不清空任何表。管理员密码可用 `SCAFFOLD_TEST_PASSWORD` 覆盖；脚本需要 Vite 开发服务器来访问应用实际加载的 HTTP 模块。
+建议连接独立本地校验库；脚本创建并删除自身的角色 / 用户夹具，不清空任何表。通过 `SCAFFOLD_TEST_ACCOUNT` 和 `SCAFFOLD_TEST_PASSWORD` 提供测试管理员的账号和密码，通过 `SCAFFOLD_TEST_VISITOR` 和 `SCAFFOLD_TEST_VISITOR_PASSWORD` 提供无菜单访客的账号和密码。在浏览器中手动完成每次图形验证。脚本需要 Vite 开发服务器来访问应用实际加载的 HTTP 模块。
 
 历史原型和工作流页面已移除；历史改动见根目录更新日志。
 

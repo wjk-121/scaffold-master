@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         classes = ScaffoldAdminApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
-class DataScopeApiTest {
+class DataScopeApiTest extends TestAuthClient {
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
     };
@@ -159,7 +159,7 @@ class DataScopeApiTest {
     }
 
     private String login(String username, String password) {
-        return TestAuthClient.login(restTemplate, username, password);
+        return loginTestUser(restTemplate, username, password);
     }
 
     private HttpHeaders bearerHeaders(String token) {

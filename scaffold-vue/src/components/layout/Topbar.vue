@@ -12,6 +12,7 @@ const emit = defineEmits<{
   (e: 'command'): void
   (e: 'appearance'): void
   (e: 'password'): void
+  (e: 'bark'): void
   (e: 'logout'): void
 }>()
 
@@ -60,10 +61,11 @@ function onKey(event: KeyboardEvent) {
   }
 }
 
-function pick(action: 'appearance' | 'password' | 'logout') {
+function pick(action: 'appearance' | 'password' | 'bark' | 'logout') {
   closeMenu()
   if (action === 'appearance') emit('appearance')
   else if (action === 'password') emit('password')
+  else if (action === 'bark') emit('bark')
   else emit('logout')
 }
 
@@ -108,6 +110,9 @@ onBeforeUnmount(() => closeMenu())
             <div class="soft" style="font-size: 12px">@{{ currentUser?.username }}<template v-if="currentUser?.deptName"> · {{ currentUser.deptName }}</template></div>
           </div>
           <button type="button" class="menu-item" role="menuitem" @click="pick('password')"><Icon name="key" :size="16" />修改密码</button>
+          <!-- 个人设备设置开始 -->
+          <button type="button" class="menu-item" role="menuitem" @click="pick('bark')"><Icon name="bell" :size="16" />Bark 推送</button>
+          <!-- 个人设备设置结束 -->
           <button type="button" class="menu-item" role="menuitem" @click="pick('appearance')"><Icon name="contrast" :size="16" />外观设置</button>
           <button type="button" class="menu-item is-danger" role="menuitem" @click="pick('logout')"><Icon name="logout" :size="16" />退出登录</button>
         </div>

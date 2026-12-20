@@ -21,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
         classes = ScaffoldAdminApplication.class,
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT
 )
-class SystemWriteApiTest {
+class SystemWriteApiTest extends TestAuthClient {
 
     private static final ParameterizedTypeReference<Map<String, Object>> MAP_TYPE = new ParameterizedTypeReference<>() {
     };
@@ -230,7 +230,7 @@ class SystemWriteApiTest {
         );
         assertThat(disable.getStatusCode()).isEqualTo(HttpStatus.OK);
 
-        ResponseEntity<Map<String, Object>> disabledLogin = TestAuthClient.loginResponse(restTemplate, "it_user_ext_" + suffix, "admin123");
+        ResponseEntity<Map<String, Object>> disabledLogin = loginResponse(restTemplate, "it_user_ext_" + suffix, "admin123");
         assertThat(disabledLogin.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(disabledLogin.getBody()).containsEntry("message", "账号已停用");
 
@@ -294,7 +294,7 @@ class SystemWriteApiTest {
     }
 
     private String login(String username, String password) {
-        return TestAuthClient.login(restTemplate, username, password);
+        return loginTestUser(restTemplate, username, password);
     }
 
     private HttpHeaders bearerHeaders(String token) {

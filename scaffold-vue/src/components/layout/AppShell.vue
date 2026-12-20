@@ -5,6 +5,7 @@ import Sidebar from './Sidebar.vue'
 import Topbar from './Topbar.vue'
 import CommandPalette from './CommandPalette.vue'
 import AppearanceDialog from './AppearanceDialog.vue'
+import BarkDialog from './BarkDialog.vue'
 import PasswordDialog from './PasswordDialog.vue'
 import { logout } from '@/composables/auth'
 import { appearance } from '@/composables/appearance'
@@ -19,6 +20,7 @@ const mobile = ref(false)
 const mobileOpen = ref(false)
 const commandOpen = ref(false)
 const appearanceOpen = ref(false)
+const barkOpen = ref(false)
 const passwordOpen = ref(false)
 const scrolled = ref(false)
 
@@ -86,6 +88,7 @@ onBeforeUnmount(() => {
           @toggle-rail="toggleRail"
           @command="commandOpen = true"
           @appearance="appearanceOpen = true"
+          @bark="barkOpen = true"
           @password="passwordOpen = true"
           @logout="onLogout"
         />
@@ -100,6 +103,9 @@ onBeforeUnmount(() => {
     </div>
     <CommandPalette :open="commandOpen" @close="commandOpen = false" @action="onCommandAction" />
     <AppearanceDialog :open="appearanceOpen" @close="appearanceOpen = false" />
+    <!-- 个人设备设置开始 -->
+    <BarkDialog :open="barkOpen" @close="barkOpen = false" />
+    <!-- 个人设备设置结束 -->
     <PasswordDialog :open="passwordOpen" @close="passwordOpen = false" />
   </div>
 </template>

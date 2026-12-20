@@ -22,20 +22,26 @@ export function createAuthSession(options: AuthSessionOptions = {}) {
   const local = options.localStorage ?? safeStorage('localStorage')
   const session = options.sessionStorage ?? safeStorage('sessionStorage')
 
-  function activeStorage() {
-    return local.getItem(TOKEN_KEY) ? local : session
+  // 清掉旧版长期保存的登录态。新版只在用户同意后记住账号文本。
+  ;[TOKEN_KEY, USER_KEY, EXPIRES_KEY].forEach(key => local.removeItem(key))
+  const accountKey = 'scaffold.account'
+  function rememberAccount(value: string) {
+    try {
+      if (value) local.setItem(accountKey, value)
+      else local.removeItem(accountKey)
+    } catch { /* 禁用持久存储时不影响本次登录 */ }
   }
 
-  function save(login: LoginResponse, user: StoredUser | CurrentUser, remember: boolean) {
+  function save(login: LoginResponse, user: StoredUser | CurrentUser) {
     clear()
-    const storage = remember ? local : session
+    const storage = session
     storage.setItem(TOKEN_KEY, login.token)
     storage.setItem(USER_KEY, JSON.stringify(user))
     storage.setItem(EXPIRES_KEY, String(Date.now() + login.expiresIn * 1000))
   }
 
   function token() {
-    const storage = activeStorage()
+    const storage = session
     const expiresAt = Number(storage.getItem(EXPIRES_KEY) || 0)
     if (expiresAt && expiresAt < Date.now()) {
       clear()
@@ -45,17 +51,12 @@ export function createAuthSession(options: AuthSessionOptions = {}) {
   }
 
   function user(): StoredUser | null {
-    const raw = activeStorage().getItem(USER_KEY)
+    const raw = session.getItem(USER_KEY)
     return raw ? JSON.parse(raw) as StoredUser : null
   }
 
-  /** 当前登录是否选择了「记住登录状态」（存于 localStorage） */
-  function isRemembered() {
-    return Boolean(local.getItem(TOKEN_KEY))
-  }
-
   function expiresAt() {
-    return Number(activeStorage().getItem(EXPIRES_KEY) || 0)
+    return Number(session.getItem(EXPIRES_KEY) || 0)
   }
 
   function isAuthenticated() {
@@ -70,11 +71,11 @@ export function createAuthSession(options: AuthSessionOptions = {}) {
     })
   }
 
-  return { save, token, user, isAuthenticated, isRemembered, expiresAt, clear }
+  return { save, token, user, isAuthenticated, rememberAccount, account: () => local.getItem(accountKey) || '', expiresAt, clear }
 }
 
 function safeStorage(name: 'localStorage' | 'sessionStorage'): Storage {
-  if (typeof window !== 'undefined' && window[name]) return window[name]
+  try { if (typeof window !== 'undefined' && window[name]) return window[name] } catch { /* 隐私模式下退回内存 */ }
   const data = new Map<string, string>()
   return {
     get length() { return data.size },

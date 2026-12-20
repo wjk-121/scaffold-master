@@ -3,6 +3,7 @@ package com.scaffold.generator.service;
 import com.scaffold.common.domain.PageQuery;
 import com.scaffold.common.domain.PageResult;
 import com.scaffold.common.exception.BusinessException;
+import com.scaffold.common.validation.FormText;
 import com.scaffold.generator.mapper.GeneratorMapper;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -97,6 +98,8 @@ public class GeneratorService {
     @Transactional
     public void updateTable(Long id, Map<String, Object> request) {
         String tableComment = request == null ? null : asString(request.get("tableComment"));
+        // 即使直接调用保存接口，也按页面相同的上限检查表说明。
+        FormText.check(tableComment, "表说明", 200, false);
         Integer synced = null;
         if (request != null && request.containsKey("synced")) {
             synced = Boolean.TRUE.equals(request.get("synced")) ? 1 : 0;

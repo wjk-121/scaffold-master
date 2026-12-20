@@ -5,6 +5,8 @@ public class DictDataWriteRequest {
     private String dictType;
     private String label;
     private String value;
+    // 避免提交小数时被自动截成整数。
+    @com.fasterxml.jackson.databind.annotation.JsonDeserialize(using = SortNumberReader.class)
     private Integer sort;
     private Integer status;
     private String tone;

@@ -20,7 +20,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = ScaffoldAdminApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class MonitorStatsApiTest {
+class MonitorStatsApiTest extends TestAuthClient {
     private static final ParameterizedTypeReference<Map<String, Object>> MAP = new ParameterizedTypeReference<>() {};
     private static final String MODULE = "it_stats_" + System.nanoTime();
     private static final String PROBE_IP = "10.250." + (System.nanoTime() % 200) + ".7";
@@ -139,7 +139,7 @@ class MonitorStatsApiTest {
         return name;
     }
 
-    private String login(String username) { return TestAuthClient.login(restTemplate, username, "admin123"); }
+    private String login(String username) { return loginTestUser(restTemplate, username, "admin123"); }
     private HttpHeaders headers(String token) {
         HttpHeaders headers = new HttpHeaders(); headers.setBearerAuth(token); return headers;
     }

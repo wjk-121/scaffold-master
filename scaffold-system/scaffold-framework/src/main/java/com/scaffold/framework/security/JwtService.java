@@ -44,14 +44,22 @@ public class JwtService {
                 .compact();
     }
 
+    public record Identity(String username, Long userId) {}
+
     public String parseUsername(String token) {
+        Identity identity = parseIdentity(token);
+        return identity == null ? null : identity.username();
+    }
+
+    /** 验签一次，同时取出账号与持久编号，供服务端复核。 */
+    public Identity parseIdentity(String token) {
         try {
-            return Jwts.parser()
+            var claims = Jwts.parser()
                     .verifyWith(secretKey())
                     .build()
                     .parseSignedClaims(token)
-                    .getPayload()
-                    .getSubject();
+                    .getPayload();
+            return new Identity(claims.getSubject(), claims.get("userId", Long.class));
         } catch (JwtException | IllegalArgumentException ex) {
             log.debug("JWT解析失败: {}", ex.getMessage());
             return null;

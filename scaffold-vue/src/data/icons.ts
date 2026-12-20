@@ -47,6 +47,7 @@ export const ICON_PATHS: Record<string, string> = {
   download: 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14',
   upload: 'M12 20V9m0 0-4.5 4.5M12 9l4.5 4.5M5 4h14',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm9 2-4-4',
+  eyeOff: 'M3 3l18 18M10 5h2c6 0 10 7 10 7l-3 4M6 6c-3 2-4 6-4 6s4 7 10 7c2 0 3.5-.5 5-1.5M10 10a3 3 0 0 0 4 4',
   eye: 'M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
   copy: 'M9 9h11v11H9V9zM5 15H4V4h11v1',
   check: 'm5 12.5 4.5 4.5L19 7.5',

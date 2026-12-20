@@ -13,7 +13,10 @@ import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 import { flattenDepts } from '@/composables/dept'
 import type { Dept } from '@/data'
-import { email, phone, required, validate } from '@/utils/validate'
+import PasswordField from '@/components/ui/PasswordField.vue'
+import { accountOf, nameError, passwordError, usernameError } from '@/utils/credentials'
+import { useFormValidation } from '@/composables/formValidation'
+import { email, phone, required } from '@/utils/validate'
 
 const route = useRoute()
 const router = useRouter()
@@ -93,6 +96,7 @@ const boardColumns = computed<BoardColumn<UserRow>[]>(() => {
 })
 
 async function moveStatus({ item, to }: { item: UserRow; to: BoardColumn<UserRow> }) {
+  if (item.protectedAccount) { pushToast('超级管理员受保护，不能变更状态', 'warning'); return false }
   const status = Number(to.key)
   if (status === 0) {
     const ok = await confirm({ title: '停用账号', message: `确认停用「${item.nickname}」吗？停用后该账号将无法登录。`, confirmText: '停用', danger: true })
@@ -113,7 +117,6 @@ async function moveStatus({ item, to }: { item: UserRow; to: BoardColumn<UserRow
 const roles = ref<Array<{ id: number; name: string }>>([])
 const posts = ref<Array<{ id: number; name: string }>>([])
 const departments = ref<Dept[]>([])
-const initPassword = ref('')
 const roleOptions = computed(() => roles.value.map(r => ({ label: r.name, value: r.id })))
 const postOptions = computed(() => posts.value.map(p => ({ label: p.name, value: p.id })))
 
@@ -123,7 +126,6 @@ onMounted(async () => {
     roles.value = options.roles
     posts.value = options.posts
     departments.value = options.depts as unknown as Dept[]
-    initPassword.value = options.initPassword
   } catch (error) {
     toastError(error, '角色与岗位选项加载失败')
   }
@@ -146,23 +148,30 @@ interface UserForm {
   status: number
 }
 const emptyForm = (): UserForm => ({
-  username: '', nickname: '', password: initPassword.value, phone: '', email: '',
+  username: '', nickname: '', password: '', phone: '', email: '',
   deptId: list.query.deptId, roleId: null, postId: null, status: 1,
 })
 const dialog = ref(false)
 const saving = ref(false)
 const form = reactive<UserForm>(emptyForm())
-const errors = ref<Partial<Record<keyof UserForm, string>>>({})
 const isEdit = computed(() => Boolean(form.id))
+// 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
+const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form, () => ({
+  username: isEdit.value ? [] : [required('请输入登录账号'), v => usernameError(String(v)) || undefined],
+  nickname: [required('请输入用户姓名'), v => nameError(String(v), true) || undefined],
+  password: isEdit.value ? [] : [required('请输入初始密码'), v => passwordError(String(v)) || undefined],
+  phone: [phone],
+  email: [email],
+  deptId: [required('请选择所属部门')],
+  roleId: [required('请选择角色')],
+}))
 
-// 初始密码参数晚于弹窗到达时补填
-watch(initPassword, (value) => {
-  if (dialog.value && !form.id && !form.password) form.password = value
-})
+// 关闭弹窗时清空密码，避免下次打开仍然保留。
+watch(dialog, open => { if (!open) form.password = '' })
 
 function openCreate() {
   Object.assign(form, emptyForm(), { id: undefined })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
@@ -180,27 +189,18 @@ function openEdit(row: UserRow) {
     postId: posts.value.find(p => p.name === row.postName)?.id ?? null,
     status: row.status,
   })
-  errors.value = {}
+  resetErrors()
   dialog.value = true
 }
 
 async function submit() {
-  errors.value = validate(form, {
-    username: [required('请输入登录账号')],
-    nickname: [required('请输入用户姓名')],
-    password: isEdit.value ? [] : [required('请输入初始密码'), v => (String(v).length < 6 ? '密码至少 6 位' : undefined)],
-    phone: [phone],
-    email: [email],
-    deptId: [required('请选择所属部门')],
-    roleId: [required('请选择角色')],
-  })
-  if (Object.keys(errors.value).length) return
+  if (!checkForm()) return
   saving.value = true
   const payload = {
     username: form.username.trim(),
     nickname: form.nickname.trim(),
-    phone: form.phone || undefined,
-    email: form.email || undefined,
+    phone: accountOf(form.phone) || undefined,
+    email: form.email.trim() || undefined,
     deptId: form.deptId ?? undefined,
     status: form.status,
     roleIds: form.roleId ? [form.roleId] : [],
@@ -229,18 +229,20 @@ const resetPassword = ref('')
 const resetError = ref('')
 const resetting = ref(false)
 
+watch(resetTarget, row => { if (!row) resetPassword.value = '' })
+watch(resetPassword, () => { resetError.value = '' })
+
 function openReset(row: UserRow) {
   resetTarget.value = row
-  resetPassword.value = initPassword.value
+  resetPassword.value = ''
   resetError.value = ''
 }
 
 async function submitReset() {
   if (!resetTarget.value) return
-  if (resetPassword.value.length < 6) {
-    resetError.value = '密码至少 6 位'
-    return
-  }
+  if (resetting.value) return
+  resetError.value = passwordError(resetPassword.value)
+  if (resetError.value) return
   resetting.value = true
   try {
     await systemApi.users.resetPassword(resetTarget.value.id, resetPassword.value)
@@ -266,26 +268,28 @@ async function remove(row: UserRow) {
   }
 }
 
+// 全选里若包含超管，先排除保护账号，再逐项汇总，避免一次失败掩盖其他结果。
+async function batchUsers(ids: (string | number)[], verb: string, run: (id: number) => Promise<unknown>) {
+  const protectedIds = list.rows.value.filter(row => row.protectedAccount).map(row => row.id)
+  const selected = ids.map(Number).filter(id => !protectedIds.includes(id))
+  if (!selected.length) return pushToast('超级管理员受保护，未执行操作', 'warning')
+  const results = await Promise.allSettled(selected.map(run))
+  const done = results.filter(item => item.status === 'fulfilled').length
+  const skipped = ids.length - selected.length
+  const failed = selected.length - done
+  const detail = [skipped && '跳过 ' + skipped + ' 个受保护账号', failed && '失败 ' + failed + ' 个'].filter(Boolean).join('，')
+  pushToast('已' + verb + ' ' + done + ' 个用户' + (detail ? '，' + detail : ''), detail ? 'partial' : 'ok')
+  await list.load()
+}
+
 async function batchStatus(ids: (string | number)[], status: 0 | 1) {
-  try {
-    await Promise.all(ids.map(id => systemApi.users.updateStatus(Number(id), status)))
-    pushToast(`已${status ? '启用' : '停用'} ${ids.length} 个用户`)
-    await list.load()
-  } catch (error) {
-    toastError(error, '批量更新状态失败')
-  }
+  if (!status && !await confirm({ title: '批量停用', message: '选中账号将无法登录，受保护账号会自动跳过。', confirmText: '确认停用', danger: true })) return
+  await batchUsers(ids, status ? '启用' : '停用', id => systemApi.users.updateStatus(id, status))
 }
 
 async function batchRemove(ids: (string | number)[]) {
-  const ok = await confirm({ title: '批量删除', message: `确认删除选中的 ${ids.length} 个用户吗？`, confirmText: '删除', danger: true })
-  if (!ok) return
-  try {
-    await Promise.all(ids.map(id => systemApi.users.remove(Number(id))))
-    pushToast(`已删除 ${ids.length} 个用户`)
-    await list.load()
-  } catch (error) {
-    toastError(error, '批量删除失败')
-  }
+  const ok = await confirm({ title: '批量删除', message: '已选择 ' + ids.length + ' 个账号，受保护账号会自动跳过。确认删除其他账号吗？', confirmText: '删除', danger: true })
+  if (ok) await batchUsers(ids, '删除', id => systemApi.users.remove(id))
 }
 </script>
 
@@ -408,7 +412,8 @@ async function batchRemove(ids: (string | number)[]) {
     <template #cell-status="{ row }"><StatusTag :status="row.status" /></template>
     <template #cell-createTime="{ row }"><span class="tnum soft">{{ row.createTime }}</span></template>
     <template #cell-actions="{ row }">
-      <div class="row-actions">
+      <span v-if="row.protectedAccount" class="muted">超级管理员受保护</span>
+      <div v-else class="row-actions">
         <PermissionButton perm="system:user:edit" icon-only icon="edit" label="编辑" @click="openEdit(row)" />
         <PermissionButton v-if="tracePath" perm="system:role:list" icon-only icon="shield" label="权限溯源" @click="openTrace(row)" />
         <PermissionButton perm="system:user:resetPwd" icon-only icon="key" label="重置密码" @click="openReset(row)" />
@@ -417,20 +422,20 @@ async function batchRemove(ids: (string | number)[]) {
     </template>
 
     <FormDialog :open="dialog" :title="isEdit ? '编辑用户' : '新增用户'" :saving="saving" @close="dialog = false" @submit="submit">
-      <Field label="登录账号" required :error="errors.username">
+      <Field label="登录账号" required hint="1–64 位文字、数字、点、下划线或短横线" :error="errors.username">
         <TextInput v-model="form.username" placeholder="字母、数字组合" :disabled="isEdit" :invalid="!!errors.username" autocomplete="off" />
       </Field>
-      <Field label="用户姓名" required :error="errors.nickname">
+      <Field label="用户姓名" required hint="最多 64 个字符，支持中外文姓名和数字" :error="errors.nickname">
         <TextInput v-model="form.nickname" placeholder="真实姓名" :invalid="!!errors.nickname" />
       </Field>
-      <Field v-if="!isEdit" label="初始密码" required :error="errors.password" hint="默认取自系统参数中的用户初始密码" span>
-        <TextInput v-model="form.password" placeholder="至少 6 位" :invalid="!!errors.password" autocomplete="new-password" />
-      </Field>
+      <!-- 创建账号密码开始，不再预填统一密码 -->
+      <PasswordField v-if="!isEdit" v-model="form.password" label="初始密码" :error="errors.password" />
+      <!-- 创建账号密码结束 -->
       <Field label="手机号码" :error="errors.phone">
-        <TextInput v-model="form.phone" type="tel" placeholder="选填" :invalid="!!errors.phone" />
+        <TextInput v-model="form.phone" type="tel" placeholder="11 位手机号，选填" :invalid="!!errors.phone" />
       </Field>
       <Field label="电子邮箱" :error="errors.email">
-        <TextInput v-model="form.email" type="email" placeholder="选填" :invalid="!!errors.email" />
+        <TextInput v-model="form.email" inputmode="email" placeholder="name@example.com，选填" :invalid="!!errors.email" />
       </Field>
       <Field label="所属部门" required :error="errors.deptId">
         <DeptSelect v-model="form.deptId" :data="departments" :invalid="!!errors.deptId" />
@@ -456,9 +461,9 @@ async function batchRemove(ids: (string | number)[]) {
       @close="resetTarget = null"
       @submit="submitReset"
     >
-      <Field label="新密码" required :error="resetError" hint="默认取自用户初始密码，请通知用户登录后修改" span>
-        <TextInput v-model="resetPassword" :invalid="!!resetError" autocomplete="new-password" />
-      </Field>
+      <!-- 重置密码开始 -->
+      <PasswordField v-model="resetPassword" label="新密码" :error="resetError" />
+      <!-- 重置密码结束 -->
     </FormDialog>
   </ListPage>
 </template>

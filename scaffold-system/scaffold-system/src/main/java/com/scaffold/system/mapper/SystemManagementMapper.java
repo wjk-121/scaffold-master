@@ -14,6 +14,18 @@ import java.util.Map;
 
 @Mapper
 public interface SystemManagementMapper {
+    @Select("SELECT COUNT(*) FROM sys_installation WHERE id=1 AND owner_id=#{id}")
+    int isOwner(long id);
+
+    @Select("SELECT COUNT(*) FROM sys_role WHERE id=#{id} AND role_code='super_admin'")
+    int isOwnerRole(long id);
+
+    @Select("""
+            SELECT COUNT(*) FROM sys_user WHERE deleted=0 AND (#{id} IS NULL OR id != #{id})
+            AND (username=#{account} OR phone=#{account} OR email=#{account})
+            """)
+    long countAccount(@Param("account") String account, @Param("id") Long id);
+
 
     @Select("""
             <script>
@@ -52,6 +64,7 @@ public interface SystemManagementMapper {
             <script>
             SELECT u.id,
                    u.username,
+                   MAX(IF(r.role_code='super_admin',1,0)) AS protectedAccount,
                    u.nickname,
                    u.phone,
                    u.email,

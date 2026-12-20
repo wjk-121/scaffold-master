@@ -2,7 +2,7 @@
 
 需要已安装的 Python Playwright/Chromium 与运行中的前后端。
 创建并删除自己生成的测试角色/用户，建议连接独立校验库；不清空任何表。
-密码通过 SCAFFOLD_TEST_PASSWORD 传入，本地种子库默认使用开发账号。
+测试账号由环境变量提供，在可见的浏览器里手动填写图形验证码。
 """
 import argparse
 import asyncio
@@ -18,15 +18,14 @@ async def sign_in(page, username, password, destination=None):
     await page.wait_for_url("**/login**")
     await page.get_by_role("button", name="登录", exact=True).wait_for()
     await expect(page.get_by_role("button", name="登录", exact=True)).to_be_enabled()
-    async with page.expect_response("**/api/auth/captcha") as next_captcha:
-        await page.get_by_role("button", name="看不清，换一张", exact=True).click()
-    await next_captcha.value
-    await expect(page.get_by_role("button", name="看不清，换一张", exact=True)).to_be_enabled()
-    captcha = (await page.locator(".captcha-code").inner_text()).replace(" ", "").replace("\n", "")
-    await page.get_by_placeholder("请输入账号", exact=True).fill(username)
-    await page.get_by_placeholder("请输入密码", exact=True).fill(password)
-    await page.get_by_placeholder("请输入右侧字符", exact=True).fill(captcha)
-    await page.get_by_role("button", name="登录", exact=True).click()
+    # 真实图片不包含可直接读取的答案，等测试者在浏览器完成图形验证。
+    await page.locator('input[name="username"]').fill(username)
+    await page.locator('input[name="password"]').fill(password)
+    await page.locator('input[name="captcha"]').focus()
+    print("请在浏览器填写图形验证码并登录。")
+    async with page.expect_response("**/api/auth/login", timeout=180000) as reply:
+        await page.wait_for_url("**/login**")
+    assert (await reply.value).ok, "测试登录未成功"
     if destination:
         try:
             await page.wait_for_url("**" + destination, timeout=10000)
@@ -54,20 +53,24 @@ async def request_health(page, wait=True):
 
 
 async def main(base_url):
-    password = os.environ.get("SCAFFOLD_TEST_PASSWORD", "admin123")
+    admin = os.environ["SCAFFOLD_TEST_ACCOUNT"]
+    password = os.environ["SCAFFOLD_TEST_PASSWORD"]
+    visitor = os.environ["SCAFFOLD_TEST_VISITOR"]
+    visitor_password = os.environ["SCAFFOLD_TEST_VISITOR_PASSWORD"]
     suffix = str(time.time_ns())
     username, role_code = "ui_read_" + suffix, "ui_role_" + suffix
-    fixture_password = secrets.token_urlsafe(18)
+    fixture_password = secrets.token_urlsafe(12)
     async with async_playwright() as playwright:
         api = await playwright.request.new_context(base_url=base_url + "/api/")
-        browser = await playwright.chromium.launch(headless=True)
+        browser = await playwright.chromium.launch(headless=False)
         role_id = user_id = None
         try:
-            captcha = (await (await api.get("auth/captcha")).json())["data"]
-            response = await api.post("auth/login", data={"username": "admin", "password": password,
-                "captcha": captcha["code"], "captchaUuid": captcha["uuid"]})
-            assert response.ok, "测试管理员登录失败"
-            token = (await response.json())["data"]["token"]
+            # 用正常登录流程获取测试管理员的授权，不在脚本里保存密码或验证码。
+            setup_page = await browser.new_page()
+            await setup_page.goto(base_url)
+            await sign_in(setup_page, admin, password, "/dashboard")
+            token = await setup_page.evaluate("sessionStorage.getItem('scaffold.token')")
+            await setup_page.close()
             await api.dispose()
             api = await playwright.request.new_context(base_url=base_url + "/api/", extra_http_headers={"Authorization": "Bearer " + token})
             response = await api.post("system/roles", data={"name": "浏览器只读回归", "code": role_code,
@@ -105,7 +108,7 @@ async def main(base_url):
                 await route.fulfill(response=response)
 
             await page.route("**/api/auth/routes", hold_old_routes)
-            await sign_in(page, "admin", password)
+            await sign_in(page, admin, password)
             await asyncio.wait_for(routes_started.wait(), 5)
 
             async def expired(route):
@@ -148,7 +151,7 @@ async def main(base_url):
             await page.route("**/api/auth/logout", slow_logout)
             await sign_out(page)
             await asyncio.wait_for(pending_logout.wait(), 5)
-            await sign_in(page, "admin", password, "/dashboard")
+            await sign_in(page, admin, password, "/dashboard")
             release_401.set()
             release_logout.set()
             await page.wait_for_load_state("networkidle")
@@ -157,7 +160,7 @@ async def main(base_url):
             await page.unroute("**/api/health")
             await page.unroute("**/api/auth/logout")
             await sign_out(page)
-            await sign_in(page, "chensy", password, "/no-access")
+            await sign_in(page, visitor, visitor_password, "/no-access")
             await expect(page.get_by_text("暂未分配可用菜单", exact=True)).to_be_visible()
             await page.reload()
             await expect(page.get_by_text("暂未分配可用菜单", exact=True)).to_be_visible()
@@ -174,6 +177,8 @@ async def main(base_url):
             if role_id:
                 response = await api.delete("system/roles/" + str(role_id))
                 assert response.ok, "测试角色清理失败"
+            if role_id:
+                await api.post("auth/logout")
             await api.dispose()
             await browser.close()
 
