@@ -3,6 +3,7 @@ import { createRouter, createWebHistory, type RouteLocationNormalized, type Rout
 import { setUnauthorizedHandler } from '@/api'
 import { authed, clearSession, dynamicRoutes, loadRoutes, navGroups, refreshUser, sessionVersion, setSessionRouteReset } from '@/composables/auth'
 import { pushToast } from '@/composables/toast'
+import { settleConfirm } from '@/composables/confirm'
 import { APP } from '@/data'
 import AppShell from '@/components/layout/AppShell.vue'
 
@@ -109,6 +110,8 @@ router.beforeEach(async (to) => {
 router.afterEach((to, _from, failure) => {
   finishNavigation(to)
   if (failure) return
+  // 路由已切换时，原页面尚未确认的操作一律取消。
+  settleConfirm(false)
   const title = to.meta.title as string | undefined
   document.title = title ? `${title} · ${APP.name}` : APP.name
 })

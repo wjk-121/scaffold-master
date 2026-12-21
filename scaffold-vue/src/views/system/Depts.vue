@@ -150,7 +150,7 @@ async function submit() {
 
 async function remove(row: Dept) {
   if (row.children?.length) {
-    await confirm({ title: '无法删除', message: `「${row.name}」下还有 ${row.children.length} 个下级部门，请先调整或删除下级部门。`, confirmText: '知道了' })
+    await confirm({ level: 'notice', title: '无法删除', message: `「${row.name}」下还有 ${row.children.length} 个下级部门，请先调整或删除下级部门。`, confirmText: '知道了' })
     return
   }
   const ok = await confirm({ title: '删除部门', message: `确认删除部门「${row.name}」吗？`, confirmText: '删除', danger: true })

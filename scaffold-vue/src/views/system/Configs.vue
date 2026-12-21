@@ -8,14 +8,14 @@ import { FormDialog, ListPage, PermissionButton } from '@/components/business'
 import { systemApi } from '@/api'
 import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
-import { confirm } from '@/composables/confirm'
-import { pushToast, toastError } from '@/composables/toast'
+import { confirm, confirmChanges } from '@/composables/confirm'
+import { pushToast, toastError, useUndo } from '@/composables/toast'
 import { useFormValidation } from '@/composables/formValidation'
 import { configKey, configValue, maxLength, remark, required, title } from '@/utils/validate'
 import { useViewMode } from '@/composables/view'
 import { hasPermission } from '@/directives/permission'
 import { floatBarEnter, floatBarLeave, revealCascade, settlePop } from '@/composables/motion'
-import { inferConfigKind, splitConfigName } from '@/utils/configValue'
+import { inferConfigKind, isSensitiveKey, splitConfigName } from '@/utils/configValue'
 
 interface ConfigRow { id: number; name: string; key: string; value: string; type: string; builtin: boolean; remark?: string; createTime: string }
 
@@ -59,12 +59,17 @@ async function loadPanel() {
     nextTick(() => revealCascade(body.value, '.settings-group', 0.08))
   }, () => { all.value = [] })
 }
-watch(view, async (next, prev) => {
-  if (prev === 'panel' && Object.keys(drafts).length) {
+// 保持原视图直到用户明确放弃，取消时不重载面板、不清除草稿。
+async function switchView(next: typeof view.value) {
+  if (next === view.value || committing.value) return
+  if (view.value === 'panel' && Object.keys(drafts).length) {
     const ok = await confirm({ title: '放弃未保存的改动', message: '面板中还有未保存的参数改动，切换视图将放弃这些改动。', confirmText: '放弃改动', danger: true })
-    if (!ok) { view.value = 'panel'; return }
+    if (!ok) return
     discard()
   }
+  view.value = next
+}
+watch(view, next => {
   if (next === 'panel') loadPanel()
 }, { immediate: true })
 
@@ -99,6 +104,19 @@ const panelErrors = computed(() => {
   return issues
 })
 
+// 只恢复内存中的草稿，切换视图、重新读取或继续编辑都会使这次恢复失效。提示内不显示参数值。
+const offerRestore = useUndo([view, all, () => ({ ...drafts }), committing])
+function discardWithUndo() {
+  if (committing.value || !changes.value.length) return
+  const snapshot = { ...drafts }
+  const errors = new Set(failed.value)
+  discard()
+  offerRestore(`已放弃 ${Object.keys(snapshot).length} 项未保存的改动`, () => {
+    Object.assign(drafts, snapshot)
+    failed.value = errors
+  })
+}
+
 function discard() {
   Object.keys(drafts).forEach(id => delete drafts[Number(id)])
   failed.value = new Set()
@@ -114,15 +132,21 @@ async function commit() {
     body.value?.querySelector<HTMLInputElement>('[aria-invalid="true"]')?.focus()
     return
   }
+  // 保存前包括筛选暂时隐藏的项目。敏感值不进入公共弹窗，只告诉用户它发生了变化。
+  const pending = changes.value
+  if (!pending.length || committing.value) return
+  if (!await confirmChanges('参数配置', pending.map(c => [
+    c.row.name, c.from, c.to, isSensitiveKey(c.row.key),
+  ]))) return
   committing.value = true
   const done: number[] = []
   const bad = new Set<number>()
   // 逐条提交：失败项留在浮条里继续可改，成功项落定
-  for (const c of changes.value) {
+  for (const c of pending) {
     try {
       await systemApi.configs.update(c.row.id, { value: c.to })
       c.row.value = c.to
-      delete drafts[c.row.id]
+      if (drafts[c.row.id] === c.to) delete drafts[c.row.id]
       done.push(c.row.id)
     } catch {
       bad.add(c.row.id)
@@ -169,7 +193,9 @@ function openCreate() {
   dialog.value = true
 }
 
+let original: ConfigRow | undefined
 function openEdit(row: ConfigRow) {
+  original = { ...row }
   Object.assign(form, { id: row.id, name: row.name, key: row.key, value: row.value, builtin: row.builtin, remark: row.remark ?? '' })
   resetErrors()
   dialog.value = true
@@ -181,6 +207,13 @@ async function submit() {
   const payload = { name: form.name.trim(), key: form.key.trim(), value: form.value, type: form.builtin ? 'Y' : 'N', builtin: form.builtin, remark: form.remark }
   try {
     if (form.id) {
+      const previous = original
+      if (previous && !await confirmChanges(previous.name, [
+        ['参数名称', previous.name, payload.name], ['参数键名', previous.key, payload.key],
+        ['参数值', previous.value, payload.value, [previous.key, payload.key].some(isSensitiveKey)],
+        ['参数类型', previous.builtin ? '系统内置' : '自定义', payload.builtin ? '系统内置' : '自定义'],
+        ['备注', previous.remark, payload.remark],
+      ])) return
       await systemApi.configs.update(form.id, payload)
       pushToast('参数已更新')
     } else {
@@ -267,15 +300,15 @@ async function remove(row: ConfigRow) {
             <div v-if="showDiff" class="settings-diff">
               <div v-for="c in changes" :key="c.row.id" :class="['settings-diff-row', { 'is-failed': failed.has(c.row.id) }]">
                 <span class="settings-diff-name">{{ c.row.name }}</span>
-                <span class="mono settings-diff-from">{{ inferConfigKind(c.row.key, c.from).kind === 'secret' ? '••••••' : c.from }}</span>
+                <span class="mono settings-diff-from">{{ isSensitiveKey(c.row.key) ? '••••••' : c.from }}</span>
                 <Icon name="arrowRight" :size="12" />
-                <span class="mono settings-diff-to">{{ inferConfigKind(c.row.key, c.from).kind === 'secret' ? '••••••' : (c.to || '（空）') }}</span>
+                <span class="mono settings-diff-to">{{ isSensitiveKey(c.row.key) ? '••••••' : (c.to || '（空）') }}</span>
               </div>
             </div>
             <span class="float-bar-count"><b class="tnum">{{ changes.length }}</b> 项未保存{{ failed.size ? ` · ${failed.size} 项失败` : '' }}</span>
             <span class="float-bar-sep" aria-hidden="true" />
             <Button variant="text" size="sm" @click="showDiff = !showDiff">{{ showDiff ? '收起差异' : '查看差异' }}</Button>
-            <Button variant="text" size="sm" @click="discard">放弃</Button>
+            <Button variant="text" size="sm" :disabled="committing" @click="discardWithUndo">放弃</Button>
             <Button variant="primary" size="sm" :loading="committing" @click="commit">保存改动</Button>
           </div>
         </Transition>
@@ -283,7 +316,7 @@ async function remove(row: ConfigRow) {
     </template>
 
     <template #actions>
-      <Segmented v-model="view" label="视图" :options="VIEWS" />
+      <Segmented :model-value="view" @update:model-value="switchView" label="视图" :options="VIEWS" />
       <PermissionButton perm="system:config:add" variant="primary" icon="plus" @click="openCreate">新增参数</PermissionButton>
     </template>
 

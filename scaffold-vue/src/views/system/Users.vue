@@ -11,7 +11,8 @@ import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
 import { hasPermission } from '@/directives/permission'
-import { confirm } from '@/composables/confirm'
+import { confirm, confirmChanges } from '@/composables/confirm'
+import { reviewSelection } from '@/utils/review'
 import { pushToast, toastError } from '@/composables/toast'
 import { flattenDepts } from '@/composables/dept'
 import type { Dept } from '@/data'
@@ -174,7 +175,10 @@ function openCreate() {
   dialog.value = true
 }
 
+// 只记录权限相关的原值及显示名称，密码和联系方式不进入确认框。
+let originalAccess: Pick<UserRow, 'deptName' | 'roleName' | 'postName' | 'status'> | undefined
 function openEdit(row: UserRow) {
+  originalAccess = { deptName: row.deptName, roleName: row.roleName, postName: row.postName, status: row.status }
   const dept = flattenDepts(departments.value).find(d => d.dept.name === row.deptName)
   Object.assign(form, {
     id: row.id,
@@ -207,7 +211,16 @@ async function submit() {
   }
   try {
     if (form.id) {
-      await systemApi.users.update(form.id, payload)
+      const id = form.id
+      const before = originalAccess
+      if (before && !await confirmChanges(form.username, [
+        ['部门', before.deptName, flattenDepts(departments.value).find(d => d.dept.id === payload.deptId)?.dept.name],
+        ['角色', before.roleName, roles.value.find(r => r.id === payload.roleIds[0])?.name],
+        ['岗位', before.postName, posts.value.find(p => p.id === payload.postIds[0])?.name],
+        ['登录状态', before.status ? '允许登录' : '停用', payload.status ? '允许登录' : '停用'],
+      ])) return
+      if (!dialog.value || form.id !== id) return
+      await systemApi.users.update(id, payload)
       pushToast('用户信息已更新')
     } else {
       await systemApi.users.create({ ...payload, password: form.password })
@@ -244,7 +257,12 @@ async function submitReset() {
   if (resetError.value) return
   resetting.value = true
   try {
-    await systemApi.users.resetPassword(resetTarget.value.id, resetPassword.value)
+    // 二次确认只核对账号，密码原文不进入对比、提示或通知。
+    const target = resetTarget.value
+    if (!await confirm({ title: '重置密码', message: '重置后原密码立即失效，请核对账号。', danger: true,
+      targets: [`${target.nickname}（@${target.username}）`], confirmText: '确认重置' })) return
+    if (resetTarget.value !== target) return
+    await systemApi.users.resetPassword(target.id, resetPassword.value)
     pushToast(`已重置「${resetTarget.value.nickname}」的密码`)
     resetTarget.value = null
   } catch (error) {
@@ -269,26 +287,31 @@ async function remove(row: UserRow) {
 
 // 全选里若包含超管，先排除保护账号，再逐项汇总，避免一次失败掩盖其他结果。
 async function batchUsers(ids: (string | number)[], verb: string, run: (id: number) => Promise<unknown>) {
-  const protectedIds = list.rows.value.filter(row => row.protectedAccount).map(row => row.id)
-  const selected = ids.map(Number).filter(id => !protectedIds.includes(id))
-  if (!selected.length) return pushToast('超级管理员受保护，未执行操作', 'warning')
+  const { targets, skipped } = reviewSelection(ids, list.rows.value)
+  const selected = targets.map(row => row.id)
+  if (!selected.length) return pushToast('所选账号受保护或已不在当前列表，未执行操作', 'warning')
+  const deleting = verb === '删除'
+  const effect = deleting ? '删除后无法恢复。' : verb === '停用' ? '停用后这些账号无法登录。' : '启用后这些账号可以登录。'
+  if (!await confirm({
+    level: deleting ? 'critical' : verb === '停用' ? 'danger' : 'normal',
+    title: '批量' + verb, confirmText: '确认' + verb,
+    message: `将${verb} ${selected.length} 个账号。${effect}` + (skipped ? `已跳过 ${skipped} 个受保护或失效的账号。` : ''),
+    targets: targets.map(row => `${row.nickname}（@${row.username}）`),
+  })) return
   const results = await Promise.allSettled(selected.map(run))
   const done = results.filter(item => item.status === 'fulfilled').length
-  const skipped = ids.length - selected.length
   const failed = selected.length - done
-  const detail = [skipped && '跳过 ' + skipped + ' 个受保护账号', failed && '失败 ' + failed + ' 个'].filter(Boolean).join('，')
+  const detail = [skipped && '跳过 ' + skipped + ' 个受保护或失效的账号', failed && '失败 ' + failed + ' 个'].filter(Boolean).join('，')
   pushToast('已' + verb + ' ' + done + ' 个用户' + (detail ? '，' + detail : ''), detail ? 'partial' : 'ok')
   await list.load()
 }
 
 async function batchStatus(ids: (string | number)[], status: 0 | 1) {
-  if (!status && !await confirm({ title: '批量停用', message: '选中账号将无法登录，受保护账号会自动跳过。', confirmText: '确认停用', danger: true })) return
   await batchUsers(ids, status ? '启用' : '停用', id => systemApi.users.updateStatus(id, status))
 }
 
 async function batchRemove(ids: (string | number)[]) {
-  const ok = await confirm({ title: '批量删除', message: '已选择 ' + ids.length + ' 个账号，受保护账号会自动跳过。确认删除其他账号吗？', confirmText: '删除', danger: true })
-  if (ok) await batchUsers(ids, '删除', id => systemApi.users.remove(id))
+  await batchUsers(ids, '删除', id => systemApi.users.remove(id))
 }
 </script>
 

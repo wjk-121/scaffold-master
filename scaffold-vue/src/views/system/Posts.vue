@@ -8,7 +8,7 @@ import { systemApi } from '@/api'
 import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
-import { confirm } from '@/composables/confirm'
+import { confirm, removeReviewed } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 import { useFormValidation } from '@/composables/formValidation'
 import { maxLength, postCode, remark, required, sortOrder, title } from '@/utils/validate'
@@ -106,15 +106,12 @@ async function remove(row: PostRow) {
 }
 
 async function batchRemove(ids: (string | number)[]) {
-  const ok = await confirm({ title: '批量删除', message: `确认删除选中的 ${ids.length} 个岗位吗？`, confirmText: '删除', danger: true })
-  if (!ok) return
-  try {
-    await Promise.all(ids.map(id => systemApi.posts.remove(Number(id))))
-    pushToast(`已删除 ${ids.length} 个岗位`)
-    await list.load()
-  } catch (error) {
-    toastError(error, '批量删除失败')
-  }
+  // 逐项列出岗位名称和编码，避免重名时误选。
+  const submitted = await removeReviewed('岗位', ids.map(Number), id => {
+    const row = list.rows.value.find(post => post.id === id)
+    return row ? `${row.postName}（${row.postCode}）` : '岗位编号 ' + id
+  }, systemApi.posts.remove)
+  if (submitted) await list.load()
 }
 </script>
 

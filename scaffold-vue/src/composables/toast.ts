@@ -1,8 +1,8 @@
-import { reactive } from 'vue'
-import { ApiError } from '@/api'
+import { onScopeDispose, reactive, watch, type WatchSource } from 'vue'
+import { ApiError } from '../api/http.ts'
 
 export type ToastTone = 'ok' | 'info' | 'warning' | 'danger' | 'partial'
-export interface ToastItem { id: number; msg: string; tone: ToastTone; duration: number }
+export interface ToastItem { id: number; msg: string; tone: ToastTone; duration: number; undo?: () => void }
 
 export const toasts = reactive<ToastItem[]>([])
 
@@ -24,13 +24,42 @@ function schedule(id: number, ms: number) {
 }
 
 export function pushToast(msg: string, tone: ToastTone = 'ok') {
+  addToast(msg, tone)
+}
+
+function addToast(msg: string, tone: ToastTone, undo?: () => void) {
   // 相同内容只留最新一条。错误和部分成功保留到用户关闭，普通消息按等级计时。
   const duplicate = toasts.find(t => t.tone === tone && t.msg === msg)
   if (duplicate) dismiss(duplicate.id)
   const id = ++seed
-  const duration = { ok: 3000, info: 4000, warning: 5500, danger: 0, partial: 0 }[tone]
-  toasts.push({ id, msg, tone, duration })
+  const duration = undo ? 8000 : { ok: 3000, info: 4000, warning: 5500, danger: 0, partial: 0 }[tone]
+  toasts.push({ id, msg, tone, duration, undo })
   if (duration) schedule(id, duration)
+  return id
+}
+
+// 只恢复本页尚未提交的操作。数据来源、选中项或草稿再次变化时立刻作废，避免旧内容覆盖新操作。
+export function useUndo(sources: WatchSource[]) {
+  let id: number | undefined
+  function invalidate() {
+    if (id !== undefined) dismiss(id)
+    id = undefined
+  }
+  watch(sources, invalidate, { flush: 'sync' })
+  onScopeDispose(invalidate)
+  return (message: string, restore: () => void) => {
+    invalidate()
+    id = addToast(message, 'info', restore)
+  }
+}
+
+// 退场动画还在播放时可能再次点击，先移除记录再执行，过期或已关闭的按钮不能重复恢复。
+export function undoToast(id: number) {
+  const action = toasts.find(t => t.id === id)?.undo
+  if (!action) return
+  dismiss(id)
+  action()
+  pushToast('已撤销上一步操作')
 }
 
 export function pauseToasts() {

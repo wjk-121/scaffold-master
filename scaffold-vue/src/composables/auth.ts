@@ -5,6 +5,8 @@ import { setPermissions } from '@/directives/permission'
 import type { NavGroup, NavLeaf } from '@/data'
 import { clearDictCache } from './dict'
 import { clearDeptCache } from './dept'
+import { settleConfirm } from './confirm'
+import { clearToasts } from './toast'
 
 /* ============================================================
    登录态、权限与动态菜单。
@@ -151,6 +153,9 @@ export async function login(credentials: LoginRequest | CodeRequest, remember: b
 }
 
 export function clearSession() {
+  // 账号切换后，不允许继续确认上一位用户的操作或恢复其临时选择。
+  settleConfirm(false)
+  clearToasts()
   sessionVersion.value += 1
   authed.value = false
   resetSessionRoutes?.()

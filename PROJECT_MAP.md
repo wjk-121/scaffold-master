@@ -77,6 +77,12 @@
 
 ## 四、场景剧本
 
+**分级确认**　业务页调用 `composables/confirm.ts` 的 `confirm` → `components/ui/ConfirmHost.vue` → `Modal.vue`。原有 `danger`（危险操作标记）继续有效。`level` 指定确认等级，`targets` 固定影响对象，`phrase` 指定需要输入的核对文字。只有最终确认返回真值才执行原接口。路由切换和会话清理取消待确认操作。
+
+**修改核对**　`utils/review.ts` 的 `changesOf` 过滤未变字段并隐藏敏感值，`permissionChanges` 对比菜单授权。用户编辑、角色编辑、权限抽屉、权限矩阵、参数配置面板和表单在原保存逻辑之前核对变化。`reviewSelection` 核对用户批量操作对象，`removeReviewed` 统一岗位与两类日志的删除反馈。
+
+**本地撤销**　`ListPage.vue` 的取消选择和 `Configs.vue` 的放弃草稿 → `composables/toast.ts` 中的 `useUndo` → `ToastHost.vue`。只保留当前有效操作，依赖项发生变化或组件卸载时清除入口。不会对已写入数据库的内容自动补发请求。
+
 **页面与局部等待**　`router/index.ts` 跟踪正在打开的页面 → `App.vue` 显示顶部进度条。导航完成、失败或取消时收起。各区域再由 `useTask` 或 `useResource` 单独计时。流动条复用 `composables/motion.ts` 中的动画循环。
 
 **列表重试**　`ListPage` → `useListPage` / `useTreeListPage` 固定本次条件 → `api/system.ts` 或 `api/portal.ts` → `api/http.ts`。可选参数 `signal` 是浏览器的停止信号，不进查询字段。共用表格数据的画布沿用列表状态，独立查询的视图通过 `altTask` 传入自己的等待状态。字典抽屉、生成器候选表和代码预览也按各自的请求恢复。

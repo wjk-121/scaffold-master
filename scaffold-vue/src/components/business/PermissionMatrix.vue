@@ -63,7 +63,7 @@ function state(roleId: number, row: Row): 'on' | 'off' | 'partial' {
 }
 
 function toggle(role: MatrixRole, row: Row) {
-  if (!props.editable || role.builtin) return
+  if (props.saving || !props.editable || role.builtin) return
   const set = new Set(draft.value[role.id])
   const current = state(role.id, row)
   const ids = [row.menu.id, ...row.descendants]

@@ -12,7 +12,8 @@ import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
 import { hasPermission } from '@/directives/permission'
-import { confirm } from '@/composables/confirm'
+import { confirm, confirmChanges } from '@/composables/confirm'
+import { changesOf, permissionChanges } from '@/utils/review'
 import { pushToast, toastError } from '@/composables/toast'
 import { revealCascade } from '@/composables/motion'
 import type { Menu } from '@/data'
@@ -41,6 +42,7 @@ const SCOPES = [
   { code: 'SELF', name: '仅本人数据权限', desc: '仅可查看本人创建的数据' },
   { code: 'CUSTOM', name: '自定义数据权限', desc: '按角色关联的部门范围查看数据' },
 ]
+const scopeName = (code: string) => SCOPES.find(s => s.code === code)?.name ?? code
 const scopeCodeOf = (label?: string) => SCOPES.find(s => s.name === label || s.code === label)?.code ?? 'SELF'
 
 const list = useListPage<RoleRow, { keyword: string; status: string }>({
@@ -104,6 +106,13 @@ async function loadMatrix() {
 }
 
 async function saveMatrix(changes: Array<{ roleId: number; menuIds: number[] }>) {
+  // 逐个角色展示新增和收回的具体权限，保存的数据使用点击时生成的同一份清单。
+  if (matrixSaving.value || !changes.length) return
+  const diff = changes.flatMap(change => {
+    const role = matrixRoles.value.find(r => r.id === change.roleId)
+    return permissionChanges(matrixMenus.value, matrixGrants.value[change.roleId] ?? [], change.menuIds, (role?.name ?? change.roleId) + ' · ')
+  })
+  if (!await confirm({ title: '核对权限矩阵', message: `涉及 ${changes.length} 个角色，共 ${diff.length} 项权限变化。相关用户重新登录后生效。`, changes: diff, confirmText: '保存权限' })) return
   matrixSaving.value = true
   try {
     // 逐个角色提交，任一失败即停下并保留未保存的改动
@@ -118,12 +127,16 @@ async function saveMatrix(changes: Array<{ roleId: number; menuIds: number[] }>)
   }
 }
 
-watch(view, async (next, prev) => {
-  if (prev === 'matrix' && matrix.value?.dirty) {
+// 先询问，再切换。取消时矩阵没有卸载，未保存的勾选仍在原处。
+async function switchView(next: typeof view.value) {
+  if (next === view.value || matrixSaving.value) return
+  if (view.value === 'matrix' && matrix.value?.dirty) {
     const ok = await confirm({ title: '放弃未保存的改动', message: '权限矩阵中还有未保存的改动，切换视图将放弃这些改动。', confirmText: '放弃改动', danger: true })
-    if (!ok) { view.value = 'matrix'; return }
-    matrix.value.reset()
+    if (!ok) return
   }
+  view.value = next
+}
+watch(view, next => {
   if (next === 'matrix') loadMatrix()
   if (next !== 'trace' && route.query.trace) traceFocus.value = null
 }, { immediate: true })
@@ -149,7 +162,9 @@ function openCreate() {
   dialog.value = true
 }
 
+let original: RoleRow | undefined
 function openEdit(row: RoleRow) {
+  original = { ...row }
   Object.assign(form, { id: row.id, name: row.name, code: row.code, dataScope: scopeCodeOf(row.dataScope), sort: row.sort, status: row.status, remark: row.remark ?? '' })
   resetErrors()
   dialog.value = true
@@ -161,6 +176,12 @@ async function submit() {
   const payload = { name: form.name.trim(), code: form.code.trim(), dataScope: form.dataScope, sort: Number(form.sort ?? 0), status: form.status, remark: form.remark }
   try {
     if (form.id) {
+      if (original && !await confirmChanges(original.name, [
+        ['角色名称', original.name, payload.name], ['角色编码', original.code, payload.code],
+        ['数据范围', scopeName(scopeCodeOf(original.dataScope)), scopeName(payload.dataScope)],
+        ['状态', original.status ? '正常' : '停用', payload.status ? '正常' : '停用'],
+        ['排序', original.sort, payload.sort], ['备注', original.remark, payload.remark],
+      ])) return
       await systemApi.roles.update(form.id, payload)
       pushToast('角色已更新')
     } else {
@@ -216,27 +237,44 @@ const menuCount = computed(() => {
   return { pages, buttons }
 })
 
+// 权限读取失败或快速切换角色时，禁止拿上一个角色的数据作为修改前的依据。
+const assignedIds = ref<number[] | null>(null)
+let permissionRequest = 0
 async function openPermission(row: RoleRow) {
+  const request = ++permissionRequest
+  assignedIds.value = null
+  checked.value = []
+  menuTree.value = []
   permRole.value = row
   permTab.value = 'menu'
   scope.value = scopeCodeOf(row.dataScope)
   permLoading.value = true
   try {
     const [tree, assigned] = await Promise.all([systemApi.menus.tree(), systemApi.roles.menus(row.id)])
+    if (request !== permissionRequest) return
     menuTree.value = tree as unknown as Menu[]
-    checked.value = (assigned.menuIds ?? []).map(Number)
+    assignedIds.value = (assigned.menuIds ?? []).map(Number)
+    checked.value = [...assignedIds.value]
   } catch (error) {
-    toastError(error, '权限数据加载失败')
+    if (request === permissionRequest) toastError(error, '权限数据加载失败')
   } finally {
-    permLoading.value = false
+    if (request === permissionRequest) permLoading.value = false
   }
 }
 
 async function savePermission() {
-  if (!permRole.value) return
+  const role = permRole.value
+  if (!role || !assignedIds.value || permSaving.value) return
+  const payload = { menuIds: checked.value.slice(), dataScope: scope.value }
+  const changes = [
+    ...changesOf([['数据范围', scopeName(scopeCodeOf(role.dataScope)), scopeName(payload.dataScope)]]),
+    ...permissionChanges(menuTree.value, assignedIds.value, payload.menuIds),
+  ]
+  if (changes.length && !await confirm({ title: '核对授权变更', message: `角色「${role.name}」有 ${changes.length} 项变化，相关用户重新登录后生效。`, changes, confirmText: '保存权限' })) return
+  if (role !== permRole.value) return
   permSaving.value = true
   try {
-    await systemApi.roles.update(permRole.value.id, { menuIds: checked.value, dataScope: scope.value })
+    await systemApi.roles.update(role.id, payload)
     invalidatePermissionGraph()
     pushToast('权限已保存，相关用户重新登录后生效')
     permRole.value = null
@@ -275,7 +313,7 @@ async function savePermission() {
     </template>
 
     <template #actions>
-      <Segmented v-model="view" label="视图" :options="VIEWS" />
+      <Segmented :model-value="view" @update:model-value="switchView" label="视图" :options="VIEWS" />
       <PermissionButton perm="system:role:add" variant="primary" icon="plus" @click="openCreate">新增角色</PermissionButton>
     </template>
 
@@ -366,7 +404,8 @@ async function savePermission() {
 
       <template #footer>
         <Button variant="ghost" @click="permRole = null">取消</Button>
-        <Button variant="primary" :loading="permSaving" @click="savePermission">保存权限</Button>
+        <Button v-if="!permLoading && !assignedIds && permRole" icon="refresh" @click="openPermission(permRole)">重新加载</Button>
+        <Button variant="primary" :disabled="!assignedIds" :loading="permSaving" @click="savePermission">保存权限</Button>
       </template>
     </Drawer>
   </ListPage>

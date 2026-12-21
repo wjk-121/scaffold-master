@@ -6,12 +6,15 @@ export type ConfigKind =
   | { kind: 'secret' }
   | { kind: 'text' }
 
-const SECRET = /password|passwd|secret|token|apikey|api_key|accesskey|privatekey|pwd/i
+// 对比和原面板共用同一条敏感键名规则。兼容 apiKey、api_key、api-key、api.key 等常用写法。
+export function isSensitiveKey(key: string) {
+  return /password|passwd|secret|token|(?:api|access|private)[_.-]?key|pwd/i.test(key)
+}
 
 export function inferConfigKind(key: string, value: string, remark = ''): ConfigKind {
   const v = value.trim()
   if (/^(true|false)$/i.test(v)) return { kind: 'boolean' }
-  if (SECRET.test(key)) return { kind: 'secret' }
+  if (isSensitiveKey(key)) return { kind: 'secret' }
   // 备注里写了「可选 a / b / c」时用分段选择
   const hint = remark.match(/可选[:：]?\s*([A-Za-z0-9_\-\s/|,、]+)/)
   if (hint) {

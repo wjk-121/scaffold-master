@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount, watch } from 'vue'
-import { dismissToast, pauseToasts, resumeToasts, toasts } from '@/composables/toast'
+import { dismissToast, pauseToasts, resumeToasts, toasts, undoToast } from '@/composables/toast'
+import Button from './Button.vue'
 import { gsap, EASE, prefersReducedMotion } from '@/composables/motion'
 
 // 桌面右上最多三条，手机顶部最多两条，关闭后继续显示待处理的错误。
@@ -65,6 +66,9 @@ function updatePause(event: PointerEvent | FocusEvent, inside: boolean) {
         <div :class="['toast', 'm-float', `tone-${t.tone}`, { 'is-paused': paused }]">
           <span class="toast-dot" aria-hidden="true" />
           <span class="toast-msg">{{ t.msg }}</span>
+          <!-- 撤销入口开始。沿用原有悬停和键盘聚焦暂停倒计时的规则 -->
+          <Button v-if="t.undo" variant="text" size="sm" @click="undoToast(t.id)">撤销</Button>
+          <!-- 撤销入口结束 -->
           <button type="button" class="toast-close" aria-label="关闭提示" @click="dismissToast(t.id)">
             <svg class="toast-ring" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
               <circle class="ring-track" cx="9" cy="9" r="7" />

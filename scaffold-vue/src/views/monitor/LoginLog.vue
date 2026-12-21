@@ -13,7 +13,7 @@ import { useResource } from '@/composables/task'
 import TaskStatus from '@/components/ui/TaskStatus.vue'
 import ContentSkeleton from '@/components/ui/ContentSkeleton.vue'
 import { useListPage } from '@/composables/list'
-import { confirm } from '@/composables/confirm'
+import { confirmClearLog, removeReviewed } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
 
 interface LoginRow { id: number; username: string; status: number; msg?: string; ip?: string; location?: string; browser?: string; os?: string; loginTime: string }
@@ -84,21 +84,20 @@ onMounted(() => {
 })
 
 async function batchRemove(ids: (string | number)[]) {
-  const ok = await confirm({ title: '删除日志', message: `确认删除选中的 ${ids.length} 条登录日志吗？`, confirmText: '删除', danger: true })
-  if (!ok) return
-  try {
-    await Promise.all(ids.map(id => systemApi.loginLogs.remove(id)))
-    pushToast(`已删除 ${ids.length} 条日志`)
+  // 核对时只显示用于辨认记录的信息，不带请求内容。
+  const submitted = await removeReviewed('登录日志', ids, id => {
+    const row = list.rows.value.find(item => item.id === Number(id))
+    return row ? row.username + ' · ' + row.loginTime + '（编号 ' + id + '）' : '日志编号 ' + id
+  }, systemApi.loginLogs.remove)
+  if (submitted) {
     await list.load()
     loadStats()
     loadHeat()
-  } catch (error) {
-    toastError(error, '日志删除失败')
   }
 }
 
 async function clearAll() {
-  const ok = await confirm({ title: '清空登录日志', message: '确认清空全部登录日志吗？清空后无法恢复，建议先导出留档。', confirmText: '清空', danger: true })
+  const ok = await confirmClearLog('登录日志')
   if (!ok) return
   try {
     await systemApi.loginLogs.clear()

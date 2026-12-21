@@ -557,6 +557,28 @@
 .confirm-text { font-size: 13.5px; color: var(--ink-muted); line-height: 1.6; padding-top: 2px; }
 .confirm-text b { color: var(--ink); }
 
+/* 分级确认开始。明暗主题共用原面板色，只有核对区强调风险，长名称与多行参数保留换行。 */
+.confirm-text, .confirm-targets, .confirm-proof { min-width: 0; overflow-wrap: anywhere; }
+.confirm-targets, .confirm-proof { margin-top: 16px; padding: 12px 14px; background: var(--hover-bg); border-radius: var(--r-sm); }
+.confirm-targets ul { margin: 6px 0 0; padding-left: 17px; color: var(--ink-muted); display: grid; gap: 4px; }
+.confirm-targets li:only-child { list-style: none; margin-left: -17px; }
+.confirm-diff { width: 100%; margin-top: 16px; table-layout: fixed; font-size: 13px; text-align: left; }
+.confirm-diff :is(td,th) { padding: 9px 6px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }
+.confirm-diff thead { font-size: 12px; color: var(--ink-soft); }
+.confirm-diff td { color: var(--ink-muted); }
+.confirm-diff td:last-child { background: var(--blue-soft); color: var(--ink); font-weight: 600; }
+.confirm-proof { background: var(--red-soft); }
+.confirm-proof .field { width: 100%; min-width: 0; }
+.confirm-proof .checkbox { white-space: normal; }
+/* 窄屏优先保留按钮触控宽度。长清单只滚动正文，始终能取消或返回上一步。 */
+.modal:has(.confirm-body) { min-width: 0; }
+.modal:has(.confirm-body) .modal-foot { flex-wrap: wrap; }
+@media (max-width: 420px) {
+  .modal:has(.confirm-body) .modal-foot .btn { padding-inline: 10px; }
+  .confirm-diff :is(td,th) { padding-inline: 4px; }
+}
+/* 分级确认结束 */
+
 /* ── 信息块：只读读数，不带可点的样子 ───────────────────────── */
 .kv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border-radius: var(--r-md); overflow: hidden; background: var(--line); border: 1px solid var(--line); }
 .kv { padding: 12px 14px; background: var(--surface-solid); min-width: 0; }

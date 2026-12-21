@@ -154,7 +154,8 @@ async function toggleVisible(row: Menu, visible: boolean) {
 
 async function remove(row: Menu) {
   const ok = await confirm({
-    title: '删除菜单',
+    title: row.children?.length ? '无法删除' : '删除菜单',
+    level: row.children?.length ? 'notice' : 'danger',
     message: row.children?.length ? `「${row.name}」下还有 ${row.children.length} 个子项，需先删除子项。` : `确认删除「${row.name}」吗？已分配该菜单的角色将同时失去对应权限。`,
     confirmText: row.children?.length ? '知道了' : '删除',
     danger: !row.children?.length,

@@ -11,6 +11,7 @@ import SearchForm from './SearchForm.vue'
 import type { ListPageState } from '@/composables/list'
 import type { TaskState } from '@/composables/task'
 import { floatBarEnter, floatBarLeave } from '@/composables/motion'
+import { useUndo } from '@/composables/toast'
 
 /* ============================================================
    统一列表页：页面头 → 查询区 → 表格面板（刷新 / 导出 / 批量条）→ 分页。
@@ -42,8 +43,13 @@ const isTree = 'tree' in props.list
 const table = ref<{ expandAll: () => void; collapseAll: () => void } | null>(null)
 const cellSlots = Object.keys(slots).filter(name => name.startsWith('cell-'))
 
+// 仅撤销“取消选择”。换页、刷新、切换视图或重新勾选后，原先的选择不再适用。
+const offerUndo = useUndo([() => props.list.selected.value, () => props.list.rows.value, () => props.altView, () => props.list.loading.value])
 function clearSelection() {
+  const previous = props.list.selected.value.slice()
+  if (!previous.length) return
   props.list.selected.value = []
+  offerUndo(`已取消选择 ${previous.length} 项`, () => { props.list.selected.value = previous })
 }
 </script>
 
