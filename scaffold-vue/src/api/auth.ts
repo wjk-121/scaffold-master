@@ -20,6 +20,7 @@ export interface BarkSettings { enabled: boolean; local: boolean; mask: string }
 export interface BarkChange { password: string; key: string; action: 'save' | 'test' | 'remove' }
 
 export interface LoginResponse {
+  factorTicket?: string // 有此字段时只完成第一步，不能写入登录态
   token: string
   expiresIn: number
 }
@@ -80,8 +81,38 @@ export interface LoginDevice {
   current: boolean // 当前窗口所属登录
 }
 
+export type HumanMode = 'slider' | 'select' | 'order'
+export interface HumanQuestion {
+  id: string // 一次性题号
+  mode: HumanMode
+  prompt: string // 操作提示
+  image: string // 缺口背景或九宫格
+  piece: string // 透明拼图片
+}
+export interface FactorState {
+  installed: boolean // 数据表就绪
+  configured: boolean // 服务端密钥就绪
+  bound: boolean // 本人已启用
+  remaining: number // 剩余恢复码数
+}
+export interface FactorSetup { id: string; qr: string; secret: string }
+
 export function createAuthApi(client: HttpClient) {
   return {
+    challenge: {
+      load: (mode: HumanMode, signal: AbortSignal) => client.get<HumanQuestion>('/auth/challenge', { mode }, signal),
+      verify: (id: string, answer: string, purpose: 'password' | 'bark', username: string) =>
+        client.post<string>('/auth/challenge', { id, answer, purpose, username }),
+    },
+    factor: {
+      state: (signal: AbortSignal) => client.get<FactorState>('/auth/factor', undefined, signal),
+      start: (password: string) => client.post<FactorSetup>('/auth/factor/start', { password }),
+      check: (id: string, code: string) => client.post<string[]>('/auth/factor/check', { id, code }),
+      enable: (id: string, saved: boolean) => client.post<void>('/auth/factor/enable', { id, saved }),
+      cancel: (id: string) => client.delete<void>('/auth/factor/setup/' + encodeURIComponent(id)),
+      remove: (password: string, code: string) => client.post<void>('/auth/factor/remove', { password, code }),
+      login: (id: string, code: string) => client.post<LoginResponse>('/auth/factor/login', { id, code }),
+    },
     profile: {
       get: (signal: AbortSignal) => client.get<PersonalProfile>('/auth/profile', undefined, signal),
       rename: (nickname: string) => client.put<void>('/auth/profile/name', { nickname }),

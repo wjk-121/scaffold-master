@@ -40,6 +40,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(registry -> registry
                         .requestMatchers("/api/health").permitAll()
                         .requestMatchers("/api/auth/captcha").permitAll()
+                        .requestMatchers("/api/auth/challenge", "/api/auth/factor/login").permitAll()
                         .requestMatchers("/api/auth/login", "/api/auth/setup", "/api/auth/bark/code", "/api/auth/bark/login").permitAll()
                         .anyRequest().authenticated()
                 )

@@ -27,6 +27,12 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
   const attempted = ref(false)
   const requested = ref(false)
   const remaining = ref(0)
+  const challengeOpen = ref(false)
+  const continuing = ref(false)
+  const passSeconds = ref(0)
+  const factorTicket = ref('')
+  const factorError = ref('')
+  let passTimer = 0
   let timer = 0
   let sequence = 0
 
@@ -61,6 +67,8 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
 
   // 换图时立即废弃旧标识，迟到的请求不能覆盖新图。
   async function refreshCaptcha() {
+    window.clearInterval(passTimer)
+    passSeconds.value = 0
     const id = ++sequence
     form.captcha = ''
     captcha.value = { image: '', uuid: '' }
@@ -83,7 +91,7 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
     username: isSetup.value ? mobileError(form.username) : accountError(form.username),
     password: !isBark.value ? passwordError(form.password) || (denied.value ? '请检查账号和密码' : '') : '',
     confirmation: isSetup.value && (!form.confirmation || form.confirmation !== form.password) ? '请确认两次密码一致' : '',
-    captcha: !isSetup.value && !/^[a-zA-Z0-9]{4}$/.test(form.captcha) ? '仅限 4 位英文字母或数字' : '',
+    captcha: !isSetup.value && !passSeconds.value && !/^[a-zA-Z0-9]{4}$/.test(form.captcha) ? '填写 4 位字符或使用交互验证' : '',
     code: isBark.value && !/^[0-9]{6}$/.test(form.code) ? '仅限 6 位数字' : '',
   }))
   function error(key: keyof typeof form) {
@@ -105,6 +113,40 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
     mode.value = next
     attempted.value = requested.value = denied.value = false
     form.password = form.code = form.captcha = serverError.value = ''
+    if (passSeconds.value) void refreshCaptcha()
+  }
+  // 交互验证只对原账号和原操作有效，切换身份、换图或到期都恢复字符题。
+  watch(() => form.username, () => {
+    challengeOpen.value = false
+    if (passSeconds.value) void refreshCaptcha()
+  }, { flush: 'sync' })
+  function challenge(resume = false) {
+    if (busy.value || challengeOpen.value || preview || !validAccount()) return
+    continuing.value = resume
+    challengeOpen.value = true
+  }
+  function validAccount() {
+    if (!issues.value.username) return true
+    pushToast(issues.value.username, 'warning')
+    card.value?.querySelector<HTMLInputElement>('input[name="username"]')?.focus()
+    return false
+  }
+  async function passed(pass: string) {
+    if (!challengeOpen.value) return
+    challengeOpen.value = false
+    sequence++
+    captchaLoading.value = false
+    captcha.value = { image: '', uuid: pass }
+    window.clearInterval(passTimer)
+    const deadline = Date.now() + 90000
+    passSeconds.value = 90
+    form.captcha = 'PASS'
+    passTimer = window.setInterval(() => {
+      passSeconds.value = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
+      if (!passSeconds.value) void refreshCaptcha()
+    }, 1000)
+    // 主动验证只更新表单。由提交触发的验证只继续一次对应操作。
+    if (continuing.value) await (isBark.value ? sendCode() : submit())
   }
   watch([() => form.username, () => form.password], () => { denied.value = false })
   // 同步判断是否正在提交，避免自动清空验证码时抹掉刚返回的错误。
@@ -115,6 +157,7 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
   async function sendCode() {
     if (!isBark.value || busy.value || remaining.value || captchaLoading.value) return
     requested.value = true
+    if (!preview && !form.captcha && !issues.value.username) return challenge(true)
     if (await invalid(['username', 'captcha']) || busy.value) return
     if (preview) return pushToast('界面预览不会发送验证码', 'info')
     if (!captcha.value.uuid) return refreshCaptcha()
@@ -139,10 +182,11 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
   }
 
   async function submit() {
-    if (busy.value || !['login', 'setup'].includes(stage.value)) return
+    if (busy.value || factorTicket.value || challengeOpen.value || !['login', 'setup'].includes(stage.value)) return
     attempted.value = true
     serverError.value = ''
     denied.value = false
+    if (!preview && !isSetup.value && !isBark.value && !form.captcha && !issues.value.username && !issues.value.password) return challenge(true)
     const fields: (keyof typeof form)[] = isSetup.value ? ['name', 'username', 'password', 'confirmation']
       : isBark.value ? ['username', 'code'] : ['username', 'password', 'captcha']
     if (await invalid(fields) || busy.value) return
@@ -159,9 +203,16 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
         await checkState(username)
         return
       }
-      await login(isBark.value ? { username, code: form.code } : {
+      const ticket = await login(isBark.value ? { username, code: form.code } : {
         username, password: form.password, captcha: form.captcha, captchaUuid: captcha.value.uuid,
       }, remember.value)
+      if (ticket) {
+        factorError.value = ''
+        factorTicket.value = ticket
+        form.password = form.code = ''
+        window.clearInterval(passTimer)
+        return
+      }
       clearToasts()
       await onSuccess()
     } catch (error) {
@@ -184,7 +235,30 @@ export function useAccess(card: Ref<HTMLElement | null>, onSuccess: () => Promis
     }
   }
 
-  onBeforeUnmount(() => { sequence++; window.clearInterval(timer) })
+  // 第一阶段没有登录态。取消后清空申请编号，重新出题，不能复用上次的通过记录。
+  function cancelFactor() {
+    if (submitting.value) return
+    factorTicket.value = factorError.value = ''
+    attempted.value = false
+    void refreshCaptcha()
+  }
+  async function completeFactor(code: string) {
+    if (!factorTicket.value || submitting.value) return
+    submitting.value = true
+    factorError.value = ''
+    try {
+      await login({ username: accountOf(form.username), ticket: factorTicket.value, secondCode: code }, remember.value)
+      factorTicket.value = ''
+      clearToasts()
+      await onSuccess()
+    } catch (reason) {
+      factorError.value = reason instanceof ApiError ? reason.message : '核验未完成，请重试'
+    } finally {
+      submitting.value = false
+    }
+  }
+  onBeforeUnmount(() => { sequence++; window.clearInterval(timer); window.clearInterval(passTimer) })
   return { form, mode, stage, preview, captcha, submitting, sending, busy, remember, remaining, isSetup, isBark,
+    challengeOpen, continuing, passSeconds, challenge, passed, factorTicket, factorError, completeFactor, cancelFactor,
     serverError, barkAvailable, captchaLoading, switchMode, error, checkState, refreshCaptcha, sendCode, submit }
 }

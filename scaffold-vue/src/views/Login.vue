@@ -6,7 +6,10 @@ import Button from '@/components/ui/Button.vue'
 import Field from '@/components/ui/Field.vue'
 import TextInput from '@/components/ui/TextInput.vue'
 import Checkbox from '@/components/ui/Checkbox.vue'
-import { portalApi } from '@/api'
+import { authApi, portalApi } from '@/api'
+import HumanChallenge from '@/components/business/HumanChallenge.vue'
+import FactorPrompt from '@/components/business/FactorPrompt.vue'
+import { accountOf } from '@/utils/credentials'
 import PasswordField from '@/components/ui/PasswordField.vue'
 import Segmented from '@/components/ui/Segmented.vue'
 import { appearance, type ThemeMode } from '@/composables/appearance'
@@ -22,6 +25,7 @@ const root = ref<HTMLElement | null>(null)
 const card = ref<HTMLElement | null>(null)
 const succeeded = ref(false)
 const { form, mode, stage, preview, captcha, submitting, sending, busy, remember, remaining, isSetup, isBark,
+  challengeOpen, continuing, passSeconds, challenge, passed, factorTicket, factorError, completeFactor, cancelFactor,
   serverError, barkAvailable, captchaLoading, switchMode, error, checkState, refreshCaptcha, sendCode, submit } = useAccess(card, enterShell)
 const methods: { label: string; value: AccessMode }[] = [{ label: '密码登录', value: 'password' }, { label: 'Bark 验证码', value: 'bark' }]
 const themes: { label: string; value: ThemeMode }[] = [
@@ -309,7 +313,7 @@ onBeforeUnmount(() => {
             <!-- 密码和确认密码结束 -->
 
             <!-- 图形验证和手机验证码开始，两种码分开核验 -->
-            <Field inline-error v-if="!isSetup" label="图形验证码" :required="!isBark" group :error="error('captcha')"
+            <Field inline-error v-if="!isSetup && !passSeconds" label="图形验证码" :required="!isBark" group :error="error('captcha')"
               :hint="isBark ? '申请推送前填写，点击图片换一张' : '不区分大小写，点击图片换一张'">
               <div class="captcha-row">
                 <TextInput v-model="form.captcha" name="captcha" icon="shield" placeholder="4 位字符" autocomplete="off" :disabled="busy" :invalid="!!error('captcha')" />
@@ -321,6 +325,8 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </Field>
+            <Button v-if="!isSetup && !preview && !passSeconds" icon="shield" size="sm" :disabled="busy || captchaLoading" @click="challenge()">使用拼图或图标验证</Button>
+            <Button v-if="passSeconds" icon="check" size="sm" :disabled="busy" @click="refreshCaptcha">验证已通过 · {{ passSeconds }} 秒内有效 · 换回字符题</Button>
             <Field inline-error v-if="isBark" label="Bark 登录码" required group :error="error('code')" hint="推送中的 6 位数字，5 分钟内有效">
               <div class="captcha-row">
                 <TextInput v-model="form.code" name="code" icon="bell" inputmode="numeric" placeholder="6 位数字" autocomplete="one-time-code" :invalid="!!error('code')" />
@@ -350,5 +356,10 @@ onBeforeUnmount(() => {
       </div>
     </section>
     <!-- 身份验证卡结束 -->
+    <!-- 安全验证开始。原登录预览不接触真实接口，人机题和账号动态码各自独立。 -->
+    <HumanChallenge v-if="!preview" :open="challengeOpen" :source="authApi.challenge" :purpose="mode"
+      :username="accountOf(form.username)" :continuing="continuing" @close="challengeOpen = false" @passed="passed" />
+    <FactorPrompt :open="!!factorTicket" :busy="submitting" :error="factorError" @close="cancelFactor" @submit="completeFactor" />
+    <!-- 安全验证结束 -->
   </div>
 </template>

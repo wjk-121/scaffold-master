@@ -131,12 +131,16 @@ function remainingSeconds() {
   return Math.max(60, Math.round((authSession.expiresAt() - Date.now()) / 1000))
 }
 
-export async function login(credentials: LoginRequest | CodeRequest, remember: boolean) {
+export async function login(credentials: LoginRequest | CodeRequest | { username: string; ticket: string; secondCode: string }, remember: boolean) {
   clearSession()
   const version = sessionVersion.value
   try {
-    const loginResponse = 'code' in credentials ? await authApi.codeLogin(credentials) : await authApi.login(credentials)
+    const loginResponse = 'ticket' in credentials ? await authApi.factor.login(credentials.ticket, credentials.secondCode)
+      : 'code' in credentials ? await authApi.codeLogin(credentials) : await authApi.login(credentials)
     if (version !== sessionVersion.value) throw new Error('登录状态已变化，请重新登录')
+    // 等待验证器时只把申请编号交给当前登录页，不读取菜单、不保存凭证。
+    if (loginResponse.factorTicket) return loginResponse.factorTicket
+    if (!loginResponse.token) throw new Error('未完成登录，请重新操作')
     authSession.save(loginResponse, { username: credentials.username, nickname: credentials.username })
     const user = await authApi.me()
     if (version !== sessionVersion.value) throw new Error('登录状态已变化，请重新登录')

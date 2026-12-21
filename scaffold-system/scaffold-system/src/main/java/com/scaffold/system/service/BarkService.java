@@ -112,8 +112,8 @@ public class BarkService {
         AuthUserRow user = auth.findLogin(account);
         String subject = user == null ? "unknown-" + UUID.nameUUIDFromBytes(account.getBytes(StandardCharsets.UTF_8)) : user.getId().toString();
         String limit = prefix + "wait:" + subject;
+        if (!captcha.verify(uuid, answer, "bark", account)) throw new BusinessException("安全验证错误或已过期");
         if (Boolean.TRUE.equals(redis.hasKey(limit))) return;
-        if (!captcha.verify(uuid, answer)) throw new BusinessException("图形验证码错误或已过期");
         if (!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(limit, "1", Duration.ofSeconds(120)))) return;
         if (user == null || !Integer.valueOf(1).equals(user.getStatus()) || auth.currentRoles(user).contains("super_admin")) return;
         String sealed = bindings.sealed(user.getId());

@@ -12,7 +12,7 @@
 - Maven 模块：`scaffold-common`、`scaffold-framework`、`scaffold-system`、`scaffold-generator`、`scaffold-admin`。
 - 包名前缀：`com.scaffold`；启动类：`scaffold-system/scaffold-admin/src/main/java/com/scaffold/admin/ScaffoldAdminApplication.java`。
 - 配置：`scaffold-system/scaffold-admin/src/main/resources/application.yml`、`application-dev.yml`；前端代理：`scaffold-vue/vite.config.ts`。
-- 数据库初始化：`scaffold-system/sql/V1__init_schema.sql`、`V2__seed_data.sql`、`V3__access.sql`。开发工具：`scaffold-admin/src/main/java/com/scaffold/admin/util/DbInit.java`。
+- 数据库初始化依次使用 `scaffold-system/sql/V1__init_schema.sql`、`V2__seed_data.sql`、`V3__access.sql`、`V4__auth_factor.sql`。开发工具为 `scaffold-admin/src/main/java/com/scaffold/admin/util/DbInit.java`。
 - 入口规范：`README.md`、`AGENTS.md`、`DESIGN.md`；建筑与工作流已移除。
 
 ## 二、业务术语词典
@@ -77,6 +77,14 @@
 
 ## 四、场景剧本
 
+**交互题**　`Login.vue` → `composables/access.ts` → `HumanChallenge.vue` → `authApi.challenge` → `AuthController` → `CaptchaService` 与 `PictureChallenge`。题面字段包括 `id` 题号、`mode` 题型、`prompt` 提示、`image` 图片与 `piece` 拼图片。题目在 Redis 保留 120 秒且核对一次。通过结果与 `username` 登录标识、`purpose` 操作用途绑定，90 秒内只用一次，分别由密码登录或 Bark 发码入口消费。字符码仍走原接口。
+
+**验证器设置**　`PersonalCenter.vue` → `FactorSettings.vue` → `FactorController` → `FactorService` → `FactorMapper`。绑定分为核对当前密码、核对动态码、确认已保存恢复码。设置草稿按账号与当前登录隔离，每一步保留 5 分钟，取消后清理。状态字段为 `installed` 表就绪、`configured` 密钥就绪、`bound` 本人已绑定、`remaining` 可用恢复码数。绑定阶段的 `qr` 二维码、`secret` 手工密钥和恢复码仅在对应步骤显示。
+
+**登录二次验证**　密码、Bark → `AuthService.signIn`。未绑定用户按原流程登录，已绑定用户先收到 `factorTicket`（2 分钟临时申请编号），没有可用登录凭证。前端 `FactorPrompt.vue` 核对六位动态码或单枚恢复码 → `FactorService.complete` 复查账号、绑定版本及使用状态 → `finishLogin` 签发正式登录。退出第二步后前端丢弃申请，未使用的申请自动过期。
+
+**验证器存储**　V4 新增 `sys_auth_factor`（账号验证器绑定）。`user_id` 账号编号为主键，`revision` 是本次绑定编号，`sealed_secret` 是加密后的密钥，`recovery_hashes` 是未使用恢复码的摘要，`last_step` 是最近已接受的动态码时段。保留创建人、更新人、创建时间和更新时间。绑定资料不进入用户列表或导出。
+
 **个人中心**　顶栏 `Topbar.vue` 或命令搜索 `CommandPalette.vue` → `AppShell.vue` → `PersonalCenter.vue` → `authApi.profile` → `ProfileController`。资料读取和显示名称修改由 `ProfileService` 根据当前登录人查 `AuthMapper`。只写本人 `nickname`（显示名称）及更新人、更新时间。账号编号取 `/auth/me` 的 `userId`，旧数据兼容 `id`，资料页用字符串 `number` 复制完整编号。
 
 **头像与偏好**　`AvatarEditor.vue` 本机裁图 → 服务端验证尺寸并重新编码 → `scaffold:profile:<账号编号>`（个人设置）→ 顶栏及 `Avatar.vue`。同一个 Redis 散列还存 `popup`（自动弹窗）、`banners`（横幅）、`moving`（滚动）、`badge`（未读角标）。`NoticeCenter.vue` 首次读取资料后再判断是否自动弹窗。收藏由 `composables/favorites.ts` 从本机读取，按当前授权菜单过滤。
@@ -130,6 +138,9 @@
 | 功能 | 方法与路径 | Controller | 来源 |
 | --- | --- | --- | --- |
 | 健康检查 | `GET /health` | `HealthController` | 已确认 |
+| 交互题出题和核验 | `GET /auth/challenge`、`POST /auth/challenge` | `AuthController` | 登录前可用 |
+| 登录第二步 | `POST /auth/factor/login` | `FactorController` | 第一阶段临时申请与验证码 |
+| 查看绑定、开始、核对、启用、取消、关闭 | `GET /auth/factor`、`POST /auth/factor/start`、`POST /auth/factor/check`、`POST /auth/factor/enable`、`DELETE /auth/factor/setup/{id}`、`POST /auth/factor/remove` | `FactorController` | 仅本人 |
 | 本人资料、显示名称、头像和通知偏好 | `GET /auth/profile`、`PUT /auth/profile/name`、`PUT /auth/profile/avatar`、`PUT /auth/profile/preferences` | `ProfileController` | 仅本人，头像传空字符串移除 |
 | 本人登录设备和退出其他登录 | `GET /auth/profile/devices`、`DELETE /auth/profile/devices/{id}` | `ProfileController` | 不能退出当前登录 |
 | 登录账号公告与确认阅读 | `GET /notices`、`PUT /notices/{id}/read` | `NoticeController` | 所有登录账号，限本人阅读状态 |

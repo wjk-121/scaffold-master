@@ -15,7 +15,7 @@
 | --- | --- | --- |
 | `scaffold-system` | 后端 Maven 多模块工程 | Java 17+、Spring Boot 3.5、MyBatis、MySQL、Redis、JWT |
 | `scaffold-vue` | 管理后台 | Vue 3、TypeScript、Vite 6、Vue Router 4、GSAP 3，自有组件库 |
-| `scaffold-system/sql` | 首次初始化脚本 | `V1__init_schema.sql` 建表，`V2__seed_data.sql` 初始化角色与菜单，`V3__access.sql` 登记数据库与推送配置 |
+| `scaffold-system/sql` | 首次初始化脚本 | `V1__init_schema.sql` 建表，`V2__seed_data.sql` 初始化角色与菜单，`V3__access.sql` 登记数据库与推送配置，`V4__auth_factor.sql` 保存验证器绑定 |
 | `docs` | 当前架构说明 | 后端架构、前后端接口约定和前端组件架构 |
 
 当前包含工作台和 10 个管理页面；建筑、工作流模块已移除。
@@ -45,7 +45,7 @@ export JWT_SECRET="$(openssl rand -hex 32)"
 
 使用 IDE 时将密钥配置到运行环境。未配置或不足 32 字节时后端启动失败；保留同一密钥可让重启前的有效 token 继续验签，更换密钥会使旧 token 失效。
 
-首次创建空的 `scaffold_system` 库后，按 V1、V2、V3 顺序导入三份 SQL；mysql 客户端须使用 `--default-character-set=utf8mb4`，并通过 `--init-command="SET time_zone='+08:00'"` 设置会话时区。也可在 IDE 运行 `scaffold-admin` 中的 `com.scaffold.admin.util.DbInit`，该工具使用同一组 `DB_*` 变量并按版本顺序初始化；参数 `fix` 会删除整个目标库，仅在核实库名、备份且明确同意重建时使用。
+首次创建空的 `scaffold_system` 库后，按 V1、V2、V3、V4 顺序导入 SQL。mysql 客户端须使用 `--default-character-set=utf8mb4`，并通过 `--init-command="SET time_zone='+08:00'"` 设置会话时区。也可在 IDE 运行 `scaffold-admin` 中的 `com.scaffold.admin.util.DbInit`，该工具使用同一组 `DB_*` 变量并按版本顺序初始化。参数 `fix` 会删除整个目标库，仅在核实库名、备份且明确同意重建时使用。
 
 ```bash
 # 在 scaffold-system 目录构建与启动后端
@@ -71,6 +71,19 @@ Bark 是可选项。在服务端设置独立的环境变量 `BARK_MASTER_KEY`（
 只看界面时，在本机开发服务器访问 [登录交互](http://127.0.0.1:5173/login?preview=login)、[管理员初始化](http://127.0.0.1:5173/login?preview=setup) 和 [局域网等待页](http://127.0.0.1:5173/login?preview=waiting)。预览显示固定示例图，无法创建账号、发送推送或获得会话。正式构建忽略这些预览参数。
 
 本地开发代理默认将请求发往同一主机上的后端，保留 Host 并为远程来源添加限制标记。若引入其他反向代理，须先核对真实连接来源和转发策略，保证远程请求不会被识别为本机。
+
+### 人机验证与账号二次验证
+
+登录页仍可填写原来的四位字符验证码。输入账号后可主动使用拼图、图标点选、顺序点选。填好账号密码后留空字符题点登录，也可在申请 Bark 登录码时直接点获取，交互验证通过后继续一次原操作。主动验证通过后仍需自行提交。图形核验、Bark 登录码和验证器动态码分开处理。
+
+验证器是可选功能。未完成 V4 升级且没有配置验证器密钥的旧库仍使用原登录流程。启用时按以下顺序处理。
+
+1. 已有 V3 库先按项目数据库规则核对目标实例、表结构及备份，仅引入 [V4__auth_factor.sql](scaffold-system/sql/V4__auth_factor.sql)。不需要重新导入种子数据或重建库。
+2. 在后端进程中配置独立、稳定、至少 32 个字符的随机密钥 `MFA_MASTER_KEY`，妥善保管，勿提交仓库。先升级表再配置密钥。配置密钥但缺表会阻止登录，已有绑定时缺少原密钥也不能跳过核验。前后端一起更新。
+3. 在“个人中心 → 设备 → 验证器与恢复码”核对当前密码，使用验证器应用扫码或手动输入密钥，核对六位动态码。请离线保存八枚一次性恢复码，最后确认启用。中途取消不会启用绑定。
+4. 绑定后密码、Bark 登录都需要二次核验，已有登录不受影响。更换设备前用当前密码及动态码或恢复码关闭旧绑定，再绑定新设备。恢复码仅能使用一次。请勿在唯一管理员账号上试验丢失密钥或耗尽恢复码的情况。本批没有新增人工找回功能。
+
+动态码使用 [Java TOTP](https://github.com/samdjstevens/java-totp) 的六位、30 秒配置，二维码由后端本地生成。请确保验证器与服务器时间同步。
 
 ### 系统公告
 

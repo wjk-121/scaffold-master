@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Avatar, Button, Drawer, Field, IconButton, Segmented, Switch, Tag, TaskStatus, TextInput } from '@/components/ui'
 import AvatarEditor from './AvatarEditor.vue'
-import type { authApi, LoginDevice, NoticePreferences, PersonalProfile } from '@/api'
+import FactorSettings from './FactorSettings.vue'
+import { authApi, type LoginDevice, type NoticePreferences, type PersonalProfile } from '@/api'
 import { useResource, useTask } from '@/composables/task'
 import { confirm, confirmChanges } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
@@ -28,6 +29,7 @@ function load() {
 const { data: devices, task: deviceTask, load: fetchDevices } = useResource<LoginDevice[]>()
 const opened = ref(false)
 const editingAvatar = ref(false)
+const factorOpen = ref(false)
 const saving = ref('')
 const tab = ref('info')
 const tabs = [
@@ -183,7 +185,10 @@ defineExpose({ open, profile, ready: computed(() => !task.loading) })
           <Tag v-if="item.current" tone="ok" dot>当前登录</Tag>
           <Button v-else size="sm" variant="ghost" danger :loading="saving === item.id" :disabled="!!saving" @click="signOut(item)">退出该登录</Button>
         </div>
+        <!-- 账号保护开始。验证器和推送设备各用独立的核验流程。 -->
+        <Button icon="shield" @click="factorOpen = true">验证器与恢复码</Button>
         <Button icon="bell" @click="close('bark')">管理 Bark 推送设备</Button>
+        <!-- 账号保护结束 -->
       </section>
       <!-- 登录设备结束 -->
       <!-- 公告偏好开始。关闭提醒不等于已读，所有公告依然可以主动查看。 -->
@@ -211,6 +216,7 @@ defineExpose({ open, profile, ready: computed(() => !task.loading) })
   </Drawer>
   <!-- 本人资料抽屉结束 -->
   <AvatarEditor :open="editingAvatar" :saving="saving === 'avatar'" @close="editingAvatar = false" @save="avatar" />
+  <FactorSettings :open="factorOpen" :source="authApi.factor" @close="factorOpen = false" />
 </template>
 
 <style scoped>

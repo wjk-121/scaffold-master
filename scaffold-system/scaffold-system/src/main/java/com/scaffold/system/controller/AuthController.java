@@ -10,6 +10,11 @@ import com.scaffold.system.domain.vo.CurrentUserResponse;
 import com.scaffold.system.domain.vo.LoginResponse;
 import com.scaffold.system.service.AuthService;
 import jakarta.validation.Valid;
+import com.scaffold.framework.security.PictureChallenge;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.constraints.*;
+import org.springframework.web.bind.annotation.RequestParam;
+import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -36,9 +41,23 @@ public class AuthController {
         return R.success(captchaService.generate());
     }
 
+    // 原字符验证码继续使用 /captcha。交互题独立出题和核对，返回值仅用于下一次指定操作。
+    @GetMapping("/challenge")
+    public R<PictureChallenge.Question> question(@RequestParam String mode, HttpServletRequest request) {
+        return R.success(captchaService.challenge(mode, request.getRemoteAddr()));
+    }
+
+    public record Reply(@NotNull UUID id, @NotBlank @Size(max=9) String answer,
+                        @NotNull @Pattern(regexp="password|bark") String purpose, @NotBlank @Size(max=128) String username) {}
+
+    @PostMapping("/challenge")
+    public R<String> verify(@Valid @RequestBody Reply reply) {
+        return R.success(captchaService.complete(reply.id(), reply.answer(), reply.purpose(), reply.username()));
+    }
+
     @PostMapping("/login")
     public R<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
-        if (!captchaService.verify(request.getCaptchaUuid(), request.getCaptcha())) {
+        if (!captchaService.verify(request.getCaptchaUuid(), request.getCaptcha(), "password", request.getUsername())) {
             throw new BusinessException("验证码错误或已过期");
         }
         return R.success(authService.login(request));

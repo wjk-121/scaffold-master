@@ -33,8 +33,10 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final TokenStore tokenStore;
+    private final FactorService factors;
 
-    public AuthService(AuthMapper authMapper, PasswordEncoder passwordEncoder, JwtService jwtService, TokenStore tokenStore, InstallationService installation) {
+    public AuthService(AuthMapper authMapper, PasswordEncoder passwordEncoder, JwtService jwtService, TokenStore tokenStore, InstallationService installation, FactorService factors) {
+        this.factors = factors;
         this.installation = installation;
         this.authMapper = authMapper;
         this.passwordEncoder = passwordEncoder;
@@ -68,6 +70,18 @@ public class AuthService {
             authMapper.insertLoginLog(user.getUsername(), 0, "账号已停用");
             throw new BusinessException("账号已停用");
         }
+        // 密码和 Bark 经过同一道检查。已绑定账号先返回短期核验编号，核对完成前不登记登录。
+        String ticket = factors.challenge(user);
+        if (ticket != null) return new LoginResponse(null, 0, ticket);
+        return finishLogin(user);
+    }
+
+    public LoginResponse verifyFactor(String ticket, String code) {
+        installation.requireReady();
+        return finishLogin(factors.complete(ticket, code));
+    }
+
+    private LoginResponse finishLogin(AuthUserRow user) {
         var issued = jwtService.issue(user.getId(), user.getUsername());
         tokenStore.register(issued.identity(), jwtService.expiresSeconds());
         authMapper.insertLoginLog(user.getUsername(), 1, "登录成功");
@@ -89,7 +103,7 @@ public class AuthService {
     }
 
     // 目标账号始终取当前会话，不能由前端指定。当前窗口继续走原来的退出登录流程。
-    private JwtService.Identity currentLogin() {
+    public JwtService.Identity currentLogin() {
         var login = SecurityContextHolder.getContext().getAuthentication();
         if (login != null && login.getDetails() instanceof JwtService.Identity verified) return verified;
         var identity = login != null && login.getCredentials() instanceof String token ? jwtService.parseIdentity(token) : null;

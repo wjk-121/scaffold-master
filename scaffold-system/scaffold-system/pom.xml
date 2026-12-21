@@ -14,6 +14,12 @@
     <name>scaffold-system</name>
 
     <dependencies>
+        <!-- 使用现成的动态码和二维码库，二维码在本机生成，不向外部服务发送绑定信息。 -->
+        <dependency>
+            <groupId>dev.samstevens.totp</groupId>
+            <artifactId>totp</artifactId>
+            <version>1.7.1</version>
+        </dependency>
         <dependency>
             <groupId>com.scaffold</groupId>
             <artifactId>scaffold-framework</artifactId>
