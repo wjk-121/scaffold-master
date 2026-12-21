@@ -324,7 +324,7 @@ onBeforeUnmount(() => {
             <Field inline-error v-if="isBark" label="Bark 登录码" required group :error="error('code')" hint="推送中的 6 位数字，5 分钟内有效">
               <div class="captcha-row">
                 <TextInput v-model="form.code" name="code" icon="bell" inputmode="numeric" placeholder="6 位数字" autocomplete="one-time-code" :invalid="!!error('code')" />
-                <Button :loading="sending" :disabled="!!remaining || busy || captchaLoading" @click="sendCode">{{ remaining ? remaining + ' 秒后重发' : '获取验证码' }}</Button>
+                <Button :loading="sending" loading-text="发送中" :disabled="!!remaining || busy || captchaLoading" @click="sendCode">{{ remaining ? remaining + ' 秒后重发' : '获取验证码' }}</Button>
               </div>
             </Field>
             <!-- 图形验证和手机验证码结束 -->
@@ -336,7 +336,7 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="serverError" class="login-error" role="alert"><Icon name="alert" :size="15" />{{ serverError }}</p>
             <div class="login-submit-slot">
-              <Button v-if="!succeeded" type="submit" variant="primary" block :loading="submitting" class="login-submit" :disabled="busy || (!isBark && captchaLoading)">{{ isSetup ? '创建超级管理员' : '登录' }}</Button>
+              <Button v-if="!succeeded" type="submit" variant="primary" block :loading="submitting" :loading-text="isSetup ? '正在创建超级管理员…' : '正在登录…'" class="login-submit" :disabled="busy || (!isBark && captchaLoading)">{{ isSetup ? '创建超级管理员' : '登录' }}</Button>
               <div v-else class="success-orb" role="status" aria-label="登录成功，正在进入">
                 <svg width="30" height="30" viewBox="0 0 46 46" aria-hidden="true">
                   <circle cx="23" cy="23" r="20" stroke-dasharray="126" />

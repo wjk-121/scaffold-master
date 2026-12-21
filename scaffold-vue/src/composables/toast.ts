@@ -59,4 +59,7 @@ export { dismiss as dismissToast }
 /** 统一的失败提示：后端返回的业务消息优先，其次给出兜底文案 */
 export function toastError(error: unknown, fallback: string) {
   pushToast(error instanceof ApiError ? error.message : fallback, 'danger')
+  // 记住这一次提示的编号。可恢复的查询成功后只收起自己的旧错误，其他调用仍按原规则手动关闭。
+  const id = seed
+  return () => dismiss(id)
 }

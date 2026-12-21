@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { vHint } from '@/directives/hint'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { pathOf } from '@/composables/auth'
 import { Avatar, Field, HoverCard, Segmented, Select, StatusTag, Switch, Tag, TextInput, type Column } from '@/components/ui'
 import { DeptSelect, DeptTree, DictSelect, FormDialog, ListPage, PermissionButton } from '@/components/business'
 import BoardView, { type BoardColumn } from '@/components/business/BoardView.vue'
 import { systemApi, type UserRow } from '@/api'
+import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
 import { hasPermission } from '@/directives/permission'
@@ -29,8 +30,8 @@ function openTrace(row: UserRow) {
 const list = useListPage<UserRow, { keyword: string; status: string; deptId: number | null }>({
   // 从命令面板选中用户时带入账号关键词
   query: { keyword: typeof route.query.keyword === 'string' ? route.query.keyword : '', status: '', deptId: null },
-  fetch: params => systemApi.users.list(params),
-  exporter: params => systemApi.users.export(params),
+  fetch: (params, signal) => systemApi.users.list(params, signal),
+  exporter: systemApi.users.export,
   exportName: '用户列表.csv',
 })
 
@@ -55,23 +56,20 @@ const BOARD_LIMIT = 100 // 与后端分页上限一致
 const boardRows = ref<UserRow[]>([])
 const boardTotal = ref(0)
 const boardKeyword = ref(list.query.keyword)
-const boardLoading = ref(false)
+// 扩展视图独立取数，重试时无需刷新整页，也不影响表格的筛选和分页。
+const boardTask = useTask(error => toastError(error, '看板数据加载失败'))
 const canEditStatus = hasPermission('system:user:edit')
 
 async function loadBoard() {
-  boardLoading.value = true
-  try {
-    const page = await systemApi.users.list({ keyword: boardKeyword.value || undefined, pageNum: 1, pageSize: BOARD_LIMIT })
+  const keyword = boardKeyword.value || undefined
+  await boardTask.run(({ signal }) => systemApi.users.list({ keyword, pageNum: 1, pageSize: BOARD_LIMIT }, signal), page => {
     boardRows.value = page.rows
     boardTotal.value = page.total
-  } catch (error) {
-    toastError(error, '看板数据加载失败')
-  } finally {
-    boardLoading.value = false
-  }
+  }, () => { boardRows.value = []; boardTotal.value = 0 })
 }
 watch(view, (v) => { if (v === 'board') loadBoard() }, { immediate: true })
 let keywordTimer = 0
+onBeforeUnmount(() => window.clearTimeout(keywordTimer))
 watch(boardKeyword, () => {
   window.clearTimeout(keywordTimer)
   keywordTimer = window.setTimeout(loadBoard, 320)
@@ -303,7 +301,7 @@ async function batchRemove(ids: (string | number)[]) {
     :columns="columns"
     selectable
     :min-width="1040"
-    :alt-view="view === 'board'"
+    :alt-view="view === 'board'" :alt-task="boardTask"
   >
     <template #actions>
       <Segmented v-model="view" label="视图" :options="VIEWS" />
@@ -323,7 +321,7 @@ async function batchRemove(ids: (string | number)[]) {
         item-key="id"
         :draggable="groupBy === 'status' && canEditStatus"
         :on-move="groupBy === 'status' && canEditStatus ? moveStatus : undefined"
-        :empty-text="boardLoading ? '加载中…' : '暂无账号'"
+        :empty-text="boardTask.loading ? '加载中…' : '暂无账号'"
       >
         <template #card="{ item }">
           <div class="ucard-head">

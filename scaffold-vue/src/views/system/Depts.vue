@@ -17,8 +17,8 @@ import { contactPhone, email, required, sortOrder, title } from '@/utils/validat
 
 const list = useTreeListPage<Dept, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
-  fetch: params => systemApi.depts.tree(params) as unknown as Promise<Dept[]>,
-  exporter: params => systemApi.depts.export(params),
+  fetch: (params, signal) => systemApi.depts.tree(params, signal) as unknown as Promise<Dept[]>,
+  exporter: systemApi.depts.export,
   exportName: '部门列表.csv',
 })
 

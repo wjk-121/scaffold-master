@@ -7,6 +7,8 @@ import Field from '@/components/ui/Field.vue'
 import TextInput from '@/components/ui/TextInput.vue'
 import Switch from '@/components/ui/Switch.vue'
 import Icon from '@/components/Icon.vue'
+import { useTask } from '@/composables/task'
+import TaskStatus from '@/components/ui/TaskStatus.vue'
 import { portalApi, type GeneratorFile } from '@/api'
 import { gsap, EASE, motionSkipped, nudgeInvalid, slideThumb } from '@/composables/motion'
 import { pushToast, toastError } from '@/composables/toast'
@@ -32,7 +34,7 @@ const form = reactive({ tableComment: '', synced: false })
 // 表说明要写入配置，输入和保存共用同一项长度检查。
 const commentError = computed(() => textRule(200)(form.tableComment))
 const saving = ref(false)
-const loading = ref(false)
+const previewTask = useTask(error => toastError(error, '生成配置加载失败'))
 const size = ref({ w: 0, h: 0 })
 const stepper = ref<HTMLElement | null>(null)
 const thumb = ref<HTMLElement | null>(null)
@@ -40,22 +42,21 @@ const stage = ref<HTMLElement | null>(null)
 const codeEl = ref<HTMLElement | null>(null)
 
 watch(() => props.table, async (table) => {
+  // 关闭或切换数据表时，旧的字段和文件预览不能覆盖新窗口。
+  previewTask.reset()
   if (!table) return
   step.value = props.step ?? 1
   Object.assign(form, { tableComment: table.tableComment, synced: table.synced })
   columns.value = []
   files.value = []
-  loading.value = true
-  try {
-    const [cols, preview] = await Promise.all([portalApi.generator.tables.columns(table.id), portalApi.generator.tables.preview(table.id)])
+  await previewTask.run(({ signal }) => Promise.all([
+    portalApi.generator.tables.columns(table.id, signal),
+    portalApi.generator.tables.preview(table.id, signal),
+  ]), ([cols, preview]) => {
     columns.value = cols as unknown as ColumnRow[]
     files.value = preview.files
     activePath.value = preview.files.find(f => f.name === preview.activeFile)?.path ?? preview.files[0]?.path ?? ''
-  } catch (error) {
-    toastError(error, '生成配置加载失败')
-  } finally {
-    loading.value = false
-  }
+  })
 }, { immediate: true })
 
 /* ── 步骤切换：玻璃滑块 + 内容横移 ── */
@@ -228,13 +229,15 @@ async function save() {
           <pre ref="codeEl" class="code-block pipe-code"><span v-for="(line, i) in lines" :key="`${activePath}-${i}`" class="code-line"><i class="tnum">{{ i + 1 }}</i>{{ line || ' ' }}</span></pre>
         </div>
       </div>
-      <p v-if="loading" class="faint" style="margin: 8px 0 0">正在读取字段与生成预览…</p>
+      <!-- 字段读取开始。原地重试保留已编辑的表说明和当前步骤。 -->
+      <TaskStatus :task="previewTask" label="字段与代码预览" />
+      <!-- 字段读取结束 -->
     </div>
 
     <template #footer>
       <Button v-if="step > 1" variant="ghost" icon="chevronLeft" @click="step = (step - 1) as 1 | 2">上一步</Button>
       <span style="flex: 1" />
-      <Button variant="secondary" :loading="saving" @click="save">保存配置</Button>
+      <Button variant="secondary" :loading="saving" loading-text="正在保存…" @click="save">保存配置</Button>
       <Button v-if="step < 3" variant="primary" @click="step = (step + 1) as 2 | 3">下一步<Icon name="arrowRight" :size="14" /></Button>
       <Button v-else variant="primary" icon="download" @click="table && emit('generate', table)">生成并下载</Button>
     </template>

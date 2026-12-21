@@ -10,6 +10,7 @@ withDefaults(defineProps<{
   danger?: boolean
   small?: boolean
   disabled?: boolean
+  loading?: boolean
 }>(), {
   size: 17,
 })
@@ -21,8 +22,10 @@ withDefaults(defineProps<{
     :class="['icon-btn', bordered && 'is-bordered', danger && 'is-danger', small && 'icon-btn-sm']"
     v-hint.action="label"
     :aria-label="label"
-    :disabled="disabled"
+    :disabled="disabled || loading"
+    :aria-busy="loading || undefined"
   >
-    <Icon :name="name" :size="size" />
+    <span v-if="loading" class="spinner" aria-hidden="true" />
+    <Icon v-else :name="name" :size="size" />
   </button>
 </template>

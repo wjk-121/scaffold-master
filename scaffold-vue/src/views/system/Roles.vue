@@ -8,6 +8,7 @@ import PermissionMatrix, { type MatrixRole } from '@/components/business/Permiss
 import PermissionTrace from '@/components/business/PermissionTrace.vue'
 import { invalidatePermissionGraph } from '@/composables/permissionGraph'
 import { systemApi } from '@/api'
+import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
 import { hasPermission } from '@/directives/permission'
@@ -44,8 +45,8 @@ const scopeCodeOf = (label?: string) => SCOPES.find(s => s.name === label || s.c
 
 const list = useListPage<RoleRow, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
-  fetch: params => systemApi.roles.list(params) as Promise<any>,
-  exporter: params => systemApi.roles.export(params),
+  fetch: (params, signal) => systemApi.roles.list(params, signal) as Promise<any>,
+  exporter: systemApi.roles.export,
   exportName: '角色列表.csv',
 })
 
@@ -79,25 +80,27 @@ watch(() => route.query.trace, (value) => { if (value) view.value = 'trace' }, {
 const matrixMenus = ref<Menu[]>([])
 const matrixRoles = ref<MatrixRole[]>([])
 const matrixGrants = ref<Record<number, number[]>>({})
-const matrixLoading = ref(false)
+// 扩展视图独立取数，重试时无需刷新整页，也不影响表格的筛选和分页。
+const matrixTask = useTask(error => toastError(error, '权限矩阵加载失败'))
 const matrixSaving = ref(false)
 const matrix = ref<{ dirty: boolean; reset: () => void } | null>(null)
 const canEditPerm = hasPermission('system:role:edit')
 
 async function loadMatrix() {
-  matrixLoading.value = true
-  try {
-    const [tree, page] = await Promise.all([systemApi.menus.tree(), systemApi.roles.list({ pageNum: 1, pageSize: 100 })])
-    const roles = (page.rows as unknown as RoleRow[])
-    const assigned = await Promise.all(roles.map(r => systemApi.roles.menus(r.id)))
+  await matrixTask.run(async ({ signal }) => {
+    const [tree, page] = await Promise.all([systemApi.menus.tree(undefined, signal), systemApi.roles.list({ pageNum: 1, pageSize: 100 }, signal)])
+    const roles = page.rows as unknown as RoleRow[]
+    const assigned = await Promise.all(roles.map(r => systemApi.roles.menus(r.id, signal)))
+    return { tree, roles, assigned }
+  }, ({ tree, roles, assigned }) => {
     matrixMenus.value = tree as unknown as Menu[]
     matrixRoles.value = roles.map(r => ({ id: r.id, name: r.name, code: r.code, builtin: r.builtin, status: r.status }))
     matrixGrants.value = Object.fromEntries(roles.map((r, i) => [r.id, (assigned[i].menuIds ?? []).map(Number)]))
-  } catch (error) {
-    toastError(error, '权限矩阵加载失败')
-  } finally {
-    matrixLoading.value = false
-  }
+  }, () => {
+    matrixMenus.value = []
+    matrixRoles.value = []
+    matrixGrants.value = {}
+  })
 }
 
 async function saveMatrix(changes: Array<{ roleId: number; menuIds: number[] }>) {
@@ -254,7 +257,7 @@ async function savePermission() {
     :list="list"
     :columns="columns"
     :min-width="900"
-    :alt-view="view !== 'table'"
+    :alt-view="view !== 'table'" :alt-task="view === 'matrix' ? matrixTask : false"
   >
     <template #alt>
       <PermissionTrace v-if="view === 'trace'" v-model:focus="traceFocus" />
@@ -268,7 +271,7 @@ async function savePermission() {
         :saving="matrixSaving"
         @save="saveMatrix"
       />
-      <p v-if="view === 'matrix' && !matrixMenus.length" class="band-empty faint">{{ matrixLoading ? '正在加载权限矩阵…' : '暂无菜单数据' }}</p>
+      <p v-if="view === 'matrix' && !matrixMenus.length" class="band-empty faint">{{ matrixTask.loading ? '正在加载权限矩阵…' : '暂无菜单数据' }}</p>
     </template>
 
     <template #actions>

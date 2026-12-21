@@ -441,6 +441,26 @@ export function createFrameLoop(step: (dt: number, t: number) => void) {
   }
 }
 
+/** 未知总量时让短光带在槽内往返。用户开启减少动态后停在中间，隐藏或离屏沿用公共暂停规则。 */
+export function runProgressMotion(el: HTMLElement) {
+  const loop = createFrameLoop((_, time) => {
+    el.style.transform = `translateX(${(1 - Math.cos(time * 2.8)) * 100}%)`
+  })
+  function sync() {
+    if (prefersReducedMotion()) {
+      loop.stop()
+      el.style.transform = 'translateX(100%)'
+    } else loop.start(el)
+  }
+  sync()
+  reducedQuery?.addEventListener('change', sync)
+  return () => {
+    loop.stop()
+    reducedQuery?.removeEventListener('change', sync)
+    el.style.removeProperty('transform')
+  }
+}
+
 /** 面板内容级联浮现：分析栏、抽屉正文等（结 Crystallize） */
 export function revealCascade(container: Element | null, selector = ':scope > *', gap = 0.075) {
   if (!container || skipMotion()) return

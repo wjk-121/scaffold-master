@@ -6,6 +6,7 @@ import Icon from '@/components/Icon.vue'
 import { Button, Field, IconButton, Segmented, SectionLabel, Switch, Tag, TextInput, type Column } from '@/components/ui'
 import { FormDialog, ListPage, PermissionButton } from '@/components/business'
 import { systemApi } from '@/api'
+import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
@@ -23,8 +24,8 @@ const CHOICE_LABEL: Record<string, string> = { light: '浅色', dark: '深色', 
 const route = useRoute()
 const list = useListPage<ConfigRow, { keyword: string }>({
   query: { keyword: typeof route.query.keyword === 'string' ? route.query.keyword : '' },
-  fetch: params => systemApi.configs.list(params) as Promise<any>,
-  exporter: params => systemApi.configs.export(params),
+  fetch: (params, signal) => systemApi.configs.list(params, signal) as Promise<any>,
+  exporter: systemApi.configs.export,
   exportName: '参数配置.csv',
 })
 
@@ -42,7 +43,8 @@ const view = useViewMode('configs', 'panel', ['panel', 'table'] as const, 'table
 const VIEWS = [{ label: '面板', value: 'panel' as const }, { label: '表格', value: 'table' as const }]
 const canEdit = hasPermission('system:config:edit')
 const all = ref<ConfigRow[]>([])
-const panelLoading = ref(false)
+// 扩展视图独立取数，重试时无需刷新整页，也不影响表格的筛选和分页。
+const panelTask = useTask(error => toastError(error, '参数加载失败'))
 const filter = ref('')
 const drafts = reactive<Record<number, string>>({})
 const failed = ref<Set<number>>(new Set())
@@ -52,17 +54,10 @@ const committing = ref(false)
 const body = ref<HTMLElement | null>(null)
 
 async function loadPanel() {
-  panelLoading.value = true
-  try {
-    const page = await systemApi.configs.list({ pageNum: 1, pageSize: 500 })
+  await panelTask.run(({ signal }) => systemApi.configs.list({ pageNum: 1, pageSize: 500 }, signal), page => {
     all.value = page.rows as unknown as ConfigRow[]
-    await nextTick()
-    revealCascade(body.value, '.settings-group', 0.08)
-  } catch (error) {
-    toastError(error, '参数加载失败')
-  } finally {
-    panelLoading.value = false
-  }
+    nextTick(() => revealCascade(body.value, '.settings-group', 0.08))
+  }, () => { all.value = [] })
 }
 watch(view, async (next, prev) => {
   if (prev === 'panel' && Object.keys(drafts).length) {
@@ -217,7 +212,7 @@ async function remove(row: ConfigRow) {
 </script>
 
 <template>
-  <ListPage title="参数配置" desc="以键值对维护系统运行参数，如默认外观等。" table-title="参数列表" :list="list" :columns="columns" :min-width="900" :alt-view="view === 'panel'">
+  <ListPage title="参数配置" desc="以键值对维护系统运行参数，如默认外观等。" table-title="参数列表" :list="list" :columns="columns" :min-width="900" :alt-view="view === 'panel'" :alt-task="panelTask">
     <template #alt>
       <div class="settings">
         <aside class="settings-nav m-surface">
@@ -230,7 +225,7 @@ async function remove(row: ConfigRow) {
           <p class="settings-nav-note faint"><Icon name="lock" :size="12" />内置参数只读，可在表格视图查看</p>
         </aside>
         <div ref="body" class="settings-body">
-          <p v-if="panelLoading && !all.length" class="band-empty faint">正在加载参数…</p>
+          <p v-if="panelTask.loading && !all.length" class="band-empty faint">正在加载参数…</p>
           <p v-else-if="!groups.length" class="band-empty faint">没有匹配的参数</p>
           <section v-for="g in groups" :id="`settings-${g.name}`" :key="g.name" class="settings-group m-surface">
             <SectionLabel :title="g.name" as="h3" />

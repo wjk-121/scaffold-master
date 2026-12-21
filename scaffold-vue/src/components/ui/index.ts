@@ -1,4 +1,7 @@
 export { default as Button } from './Button.vue'
+export { default as ProgressBar } from './ProgressBar.vue'
+export { default as TaskStatus } from './TaskStatus.vue'
+export { default as ContentSkeleton } from './ContentSkeleton.vue'
 export { default as IconButton } from './IconButton.vue'
 export { default as Field } from './Field.vue'
 export { default as TextInput } from './TextInput.vue'

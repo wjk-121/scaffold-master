@@ -1,4 +1,4 @@
-import type { HttpClient, QueryParams } from './http'
+import type { DownloadOptions, HttpClient, QueryParams } from './http'
 
 export interface PageResult<T> {
   pageNum: number
@@ -185,42 +185,42 @@ export function createSystemApi(client: HttpClient) {
     users: {
       ...crudPage<UserRow, UserWriteRequest>(client, '/system/users'),
       options: () => client.get<UserOptions>('/system/users/options'),
-      export: (query?: QueryParams) => client.download('/system/users/export', query),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/system/users/export', query, options),
       updateStatus: (id: number, status: number) => client.put<void>(`/system/users/${id}/status`, { status }),
       resetPassword: (id: number, password: string) => client.put<void>(`/system/users/${id}/password`, { password }),
     },
     roles: {
       ...crudPage<Record<string, unknown>, RoleWriteRequest>(client, '/system/roles'),
-      menus: (id: number) => client.get<{ menuIds: number[] }>(`/system/roles/${id}/menus`),
-      export: (query?: QueryParams) => client.download('/system/roles/export', query),
+      menus: (id: number, signal?: AbortSignal) => client.get<{ menuIds: number[] }>(`/system/roles/${id}/menus`, undefined, signal),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/system/roles/export', query, options),
     },
     permissions: {
       graph: () => client.get<PermissionGraph>('/system/permissions/graph'),
     },
     menus: {
-      tree: (query?: QueryParams) => client.get<Record<string, unknown>[]>('/system/menus/tree', query),
+      tree: (query?: QueryParams, signal?: AbortSignal) => client.get<Record<string, unknown>[]>('/system/menus/tree', query, signal),
       create: (body: MenuWriteRequest) => client.post<IdResponse>('/system/menus', body),
       update: (id: number, body: MenuWriteRequest) => client.put<void>(`/system/menus/${id}`, body),
       remove: (id: number) => client.delete<void>(`/system/menus/${id}`),
-      export: (query?: QueryParams) => client.download('/system/menus/export', query),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/system/menus/export', query, options),
     },
     depts: {
-      tree: (query?: QueryParams) => client.get<Record<string, unknown>[]>('/system/depts/tree', query),
+      tree: (query?: QueryParams, signal?: AbortSignal) => client.get<Record<string, unknown>[]>('/system/depts/tree', query, signal),
       create: (body: DeptWriteRequest) => client.post<IdResponse>('/system/depts', body),
       update: (id: number, body: DeptWriteRequest) => client.put<void>(`/system/depts/${id}`, body),
       remove: (id: number) => client.delete<void>(`/system/depts/${id}`),
-      export: (query?: QueryParams) => client.download('/system/depts/export', query),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/system/depts/export', query, options),
     },
     posts: {
       ...crudPage<Record<string, unknown>, PostWriteRequest>(client, '/system/posts'),
-      export: (query?: QueryParams) => client.download('/system/posts/export', query),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/system/posts/export', query, options),
     },
     dictTypes: {
       ...crudPage<Record<string, unknown>, DictTypeWriteRequest>(client, '/system/dict/types'),
-      export: (query?: QueryParams) => client.download('/system/dict/types/export', query),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/system/dict/types/export', query, options),
     },
     dictData: {
-      list: (dictType: string) => client.get<Record<string, unknown>[]>(`/system/dict/data/${dictType}`),
+      list: (dictType: string, signal?: AbortSignal) => client.get<Record<string, unknown>[]>(`/system/dict/data/${dictType}`, undefined, signal),
       options: (dictType: string) => client.get<Record<string, unknown>[]>(`/system/dict/options/${dictType}`),
       create: (body: DictDataWriteRequest) => client.post<IdResponse>('/system/dict/data', body),
       update: (id: number, body: DictDataWriteRequest) => client.put<void>(`/system/dict/data/${id}`, body),
@@ -228,21 +228,21 @@ export function createSystemApi(client: HttpClient) {
     },
     configs: {
       ...crudPage<Record<string, unknown>, ConfigWriteRequest>(client, '/system/configs'),
-      export: (query?: QueryParams) => client.download('/system/configs/export', query),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/system/configs/export', query, options),
     },
     operLogs: {
-      list: (query?: QueryParams) => client.get<PageResult<Record<string, unknown>>>('/monitor/oper-logs', query),
-      stats: (range: StatsRange = '24h') => client.get<OperLogStats>('/monitor/oper-logs/stats', { range }),
-      timeline: (date?: string) => client.get<OperTimeline>('/monitor/oper-logs/timeline', date ? { date } : undefined),
-      export: (query?: QueryParams) => client.download('/monitor/oper-logs/export', query),
+      list: (query?: QueryParams, signal?: AbortSignal) => client.get<PageResult<Record<string, unknown>>>('/monitor/oper-logs', query, signal),
+      stats: (range: StatsRange = '24h', signal?: AbortSignal) => client.get<OperLogStats>('/monitor/oper-logs/stats', { range }, signal),
+      timeline: (date?: string, signal?: AbortSignal) => client.get<OperTimeline>('/monitor/oper-logs/timeline', date ? { date } : undefined, signal),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/monitor/oper-logs/export', query, options),
       remove: (id: number | string) => client.delete<void>(`/monitor/oper-logs/${id}`),
       clear: () => client.delete<void>('/monitor/oper-logs'),
     },
     loginLogs: {
-      list: (query?: QueryParams) => client.get<PageResult<Record<string, unknown>>>('/monitor/login-logs', query),
-      stats: (range: StatsRange = '24h') => client.get<LoginLogStats>('/monitor/login-logs/stats', { range }),
-      heatmap: (days: 7 | 30 = 7) => client.get<LoginHeatmap>('/monitor/login-logs/heatmap', { days }),
-      export: (query?: QueryParams) => client.download('/monitor/login-logs/export', query),
+      list: (query?: QueryParams, signal?: AbortSignal) => client.get<PageResult<Record<string, unknown>>>('/monitor/login-logs', query, signal),
+      stats: (range: StatsRange = '24h', signal?: AbortSignal) => client.get<LoginLogStats>('/monitor/login-logs/stats', { range }, signal),
+      heatmap: (days: 7 | 30 = 7, signal?: AbortSignal) => client.get<LoginHeatmap>('/monitor/login-logs/heatmap', { days }, signal),
+      export: (query?: QueryParams, options?: DownloadOptions) => client.download('/monitor/login-logs/export', query, options),
       remove: (id: number | string) => client.delete<void>(`/monitor/login-logs/${id}`),
       clear: () => client.delete<void>('/monitor/login-logs'),
     },
@@ -251,7 +251,7 @@ export function createSystemApi(client: HttpClient) {
 
 function crudPage<Row, WriteBody>(client: HttpClient, path: string) {
   return {
-    list: (query?: QueryParams) => client.get<PageResult<Row>>(path, query),
+    list: (query?: QueryParams, signal?: AbortSignal) => client.get<PageResult<Row>>(path, query, signal),
     create: (body: WriteBody) => client.post<IdResponse>(path, body),
     update: (id: number, body: Partial<WriteBody>) => client.put<void>(`${path}/${id}`, body),
     remove: (id: number) => client.delete<void>(`${path}/${id}`),

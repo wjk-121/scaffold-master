@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { ref, useSlots } from 'vue'
+import { computed, ref, useSlots } from 'vue'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import Panel from '@/components/ui/Panel.vue'
 import DataTable, { type Column } from '@/components/ui/DataTable.vue'
 import Pagination from '@/components/ui/Pagination.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import Button from '@/components/ui/Button.vue'
+import TaskStatus from '@/components/ui/TaskStatus.vue'
 import SearchForm from './SearchForm.vue'
 import type { ListPageState } from '@/composables/list'
+import type { TaskState } from '@/composables/task'
 import { floatBarEnter, floatBarLeave } from '@/composables/motion'
 
 /* ============================================================
@@ -26,12 +28,16 @@ const props = withDefaults(defineProps<{
   minWidth?: number
   /** 为 true 时用 #alt 插槽（画布、看板、矩阵等版式）替换查询区与表格 */
   altView?: boolean
+  /** 共用表格数据的画布沿用列表状态。独立取数的看板传自己的任务，自管提示的视图传 false。 */
+  altTask?: TaskState | false
 }>(), {
   tableTitle: '数据列表',
   rowKey: 'id',
+  altTask: undefined,
 })
 
 const slots = useSlots()
+const viewTask = computed(() => props.altTask ?? props.list.task)
 const isTree = 'tree' in props.list
 const table = ref<{ expandAll: () => void; collapseAll: () => void } | null>(null)
 const cellSlots = Object.keys(slots).filter(name => name.startsWith('cell-'))
@@ -51,7 +57,13 @@ function clearSelection() {
     <!-- 页头下方的整宽内容（视图切换、概览横带等） -->
     <slot name="before" />
 
-    <div v-if="altView" class="alt-view reveal"><slot name="alt" /></div>
+    <!-- 扩展视图开始，沿用原画布、矩阵和看板，失败只重试当前视图的数据 -->
+    <div v-if="altView" class="alt-view reveal">
+      <TaskStatus v-if="list.canExport" :task="list.download" label="导出文件" download />
+      <TaskStatus v-if="viewTask" :task="viewTask" :label="title" />
+      <slot v-if="!viewTask || !viewTask.error || viewTask.updatedAt" name="alt" />
+    </div>
+    <!-- 扩展视图结束 -->
     <div v-else :class="$slots.side ? 'split' : undefined">
       <aside v-if="$slots.side" class="split-side m-surface reveal"><slot name="side" /></aside>
       <div class="stack">
@@ -59,17 +71,19 @@ function clearSelection() {
           <slot name="search" :query="list.query" />
         </SearchForm>
 
-        <Panel class="reveal" :title="tableTitle" :meta="`共 ${list.total.value} 条`">
+        <Panel class="reveal" :title="tableTitle" :meta="list.task.updatedAt ? `共 ${list.total.value} 条` : undefined">
           <template #tools>
             <slot name="tools" />
             <template v-if="isTree">
               <IconButton name="chevronDown" label="全部展开" bordered @click="table?.expandAll()" />
               <IconButton name="chevronRight" label="全部收起" bordered @click="table?.collapseAll()" />
             </template>
-            <IconButton name="refresh" label="刷新" bordered @click="list.load()" />
-            <IconButton v-if="list.canExport" name="download" label="导出当前查询结果" bordered :disabled="list.exporting.value" @click="list.exportData()" />
+            <IconButton name="refresh" label="刷新" bordered :loading="list.loading.value" @click="list.load()" />
+            <IconButton v-if="list.canExport" name="download" label="导出当前查询结果" bordered :loading="list.exporting.value" @click="list.exportData()" />
           </template>
-
+          <!-- 文件接收开始。导出和表格刷新分别展示，停止下载不会中断查询。 -->
+          <TaskStatus v-if="list.canExport" :task="list.download" label="导出文件" download />
+          <!-- 文件接收结束 -->
 
           <DataTable
             ref="table"
@@ -77,6 +91,8 @@ function clearSelection() {
             :columns="columns"
             :data="list.rows.value"
             :loading="list.loading.value"
+            :task="list.task"
+            :empty-text="list.filtered.value ? '没有符合当前条件的数据，请调整条件或重置' : '暂无数据'"
             :selectable="selectable"
             :row-key="rowKey"
             :min-width="minWidth"
@@ -88,7 +104,7 @@ function clearSelection() {
           </DataTable>
 
           <Pagination
-            v-if="!isTree"
+            v-if="!isTree && list.task.updatedAt"
             :total="list.total.value"
             :page="list.page.value"
             :page-size="list.pageSize.value"

@@ -7,6 +7,9 @@ import { ListPage, PermissionButton } from '@/components/business'
 import TrendChart from '@/components/charts/TrendChart.vue'
 import Swimlane from '@/components/charts/Swimlane.vue'
 import { systemApi, type OperLogStats, type OperTimeline, type StatsRange } from '@/api'
+import { useResource } from '@/composables/task'
+import TaskStatus from '@/components/ui/TaskStatus.vue'
+import ContentSkeleton from '@/components/ui/ContentSkeleton.vue'
 import { useListPage } from '@/composables/list'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
@@ -33,8 +36,8 @@ const route = useRoute()
 const list = useListPage<OperRow, { keyword: string; result: string }>({
   // 从工作台泳道跳转时带入模块关键词
   query: { keyword: typeof route.query.keyword === 'string' ? route.query.keyword : '', result: '' },
-  fetch: params => systemApi.operLogs.list(params) as Promise<any>,
-  exporter: params => systemApi.operLogs.export(params),
+  fetch: (params, signal) => systemApi.operLogs.list(params, signal) as Promise<any>,
+  exporter: systemApi.operLogs.export,
   exportName: '操作日志.csv',
 })
 
@@ -69,24 +72,18 @@ const prettyParams = computed(() => {
 const RANGES = [{ label: '24 小时', value: '24h' as StatsRange }, { label: '7 天', value: '7d' as StatsRange }, { label: '30 天', value: '30d' as StatsRange }]
 const range = ref<StatsRange>('24h')
 const view = ref<'trend' | 'lanes'>('trend')
-const stats = ref<OperLogStats | null>(null)
-const timeline = ref<OperTimeline | null>(null)
+// 概览和趋势来自同一份统计，切换范围只更新这份数据，明细列表保持独立。
+const { data: stats, task: statsTask, load: readStats } = useResource<OperLogStats>(error => toastError(error, '统计加载失败'))
+const { data: timeline, task: timelineTask, load: readTimeline } = useResource<OperTimeline>(error => toastError(error, '泳道加载失败'))
 const series = computed(() => stats.value?.series ?? [])
 const tableAnchor = ref<HTMLElement | null>(null)
 
-async function loadStats() {
-  try {
-    stats.value = await systemApi.operLogs.stats(range.value)
-  } catch (error) {
-    toastError(error, '统计加载失败')
-  }
+function loadStats() {
+  const period = range.value
+  return readStats(signal => systemApi.operLogs.stats(period, signal), period)
 }
-async function loadTimeline() {
-  try {
-    timeline.value = await systemApi.operLogs.timeline()
-  } catch (error) {
-    toastError(error, '泳道加载失败')
-  }
+function loadTimeline() {
+  return readTimeline(signal => systemApi.operLogs.timeline(undefined, signal))
 }
 watch(range, loadStats)
 watch(view, (v) => { if (v === 'lanes' && !timeline.value) loadTimeline() })
@@ -139,7 +136,11 @@ async function clearAll() {
           <SectionLabel title="概览" />
           <Segmented v-model="range" label="统计范围" :options="RANGES" />
         </div>
-        <div class="readout-strip">
+        <!-- 统计等待开始，未取得数据时不显示误导性的零值 -->
+        <TaskStatus :task="statsTask" label="统计" :skeleton="!stats" />
+        <ContentSkeleton v-if="!stats" :task="statsTask" :rows="2" />
+        <!-- 统计等待结束 -->
+        <div v-else class="readout-strip">
           <Metric label="操作次数" :value="stats?.total" unit="次" />
           <Metric label="成功率" :value="stats?.successRate" :decimals="1" unit="%" />
           <Metric label="平均耗时" :value="stats?.avgCost" unit="ms" />
@@ -154,8 +155,13 @@ async function clearAll() {
           <SectionLabel :title="view === 'trend' ? '调用与失败趋势' : '今日操作泳道'" />
           <Segmented v-model="view" label="趋势视图" :options="[{ label: '趋势', value: 'trend' }, { label: '泳道', value: 'lanes' }]" />
         </div>
+        <!-- 图表等待开始，泳道可独立重试，趋势和概览共用统计入口 -->
+        <TaskStatus v-if="view === 'lanes'" :task="timelineTask" label="今日操作" :skeleton="!timeline" />
+        <ContentSkeleton v-if="view === 'trend' ? !stats : !timeline" :task="view === 'trend' ? statsTask : timelineTask"
+          :rows="7" :fallback="view === 'trend' ? '趋势暂不可用，可在概览区域重试' : undefined" />
+        <!-- 图表等待结束 -->
         <TrendChart
-          v-if="view === 'trend'"
+          v-else-if="view === 'trend'"
           :values="series.map(b => b.total)"
           :secondary="series.map(b => b.failed)"
           :labels="series.map(b => b.bucket)"

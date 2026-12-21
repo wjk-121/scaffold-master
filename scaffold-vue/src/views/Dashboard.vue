@@ -15,6 +15,9 @@ import TickRing from '@/components/charts/TickRing.vue'
 import Swimlane from '@/components/charts/Swimlane.vue'
 import { portalApi, systemApi, type DashboardSummary, type OperTimeline } from '@/api'
 import { currentUser, navGroups, pathOf } from '@/composables/auth'
+import { useResource } from '@/composables/task'
+import TaskStatus from '@/components/ui/TaskStatus.vue'
+import ContentSkeleton from '@/components/ui/ContentSkeleton.vue'
 import { toastError } from '@/composables/toast'
 import { EASE, firstTimeInSession, gsap, motionSkipped, trackGlow } from '@/composables/motion'
 import { hasPermission } from '@/directives/permission'
@@ -27,9 +30,10 @@ type Range = '24h' | '7d' | '30d'
 
 const router = useRouter()
 const range = ref<Range>('24h')
-const summary = ref<DashboardSummary | null>(null)
-const timeline = ref<OperTimeline | null>(null)
-const loading = ref(true)
+// 汇总与泳道独立等待。没有权限或泳道接口较慢时，不影响其余卡片和快捷入口。
+const { data: summary, task: overviewTask, load: readOverview } = useResource<DashboardSummary>(error => toastError(error, '工作台数据加载失败'))
+const { data: timeline, task: timelineTask, load: readTimeline } = useResource<OperTimeline>()
+const loading = computed(() => overviewTask.loading)
 
 const SCOPE_LABEL: Record<string, string> = {
   ALL: '全部数据', DEPT_AND_CHILD: '本部门及以下', DEPT: '本部门', SELF: '仅本人', CUSTOM: '自定义',
@@ -96,24 +100,14 @@ const shortcuts = computed(() => navGroups.value
   .flatMap(g => g.items.map(i => ({ ...i, group: g.label })))
   .slice(0, 6))
 
-async function load() {
-  loading.value = true
-  try {
-    summary.value = await portalApi.dashboard.summary({ range: range.value })
-  } catch (error) {
-    toastError(error, '工作台数据加载失败')
-  } finally {
-    loading.value = false
-  }
+// 快速切换统计范围时，只接收最后一次结果，避免“7 天”的标题配上“24 小时”的读数。
+function load() {
+  const period = range.value
+  return readOverview(signal => portalApi.dashboard.summary({ range: period }, signal), period)
 }
 
-async function loadTimeline() {
-  if (!canTimeline.value) return
-  try {
-    timeline.value = await systemApi.operLogs.timeline()
-  } catch {
-    timeline.value = null
-  }
+function loadTimeline() {
+  if (canTimeline.value) return readTimeline(signal => systemApi.operLogs.timeline(undefined, signal))
 }
 
 function refresh() {
@@ -178,7 +172,11 @@ onMounted(() => {
           <SectionLabel title="登录脉搏" />
           <Segmented v-model="range" label="时间范围" :options="[{ label: '24 小时', value: '24h' }, { label: '7 天', value: '7d' }, { label: '30 天', value: '30d' }]" />
         </div>
-        <div class="hero-body">
+        <!-- 汇总等待开始，首次查询不预填零值，原范围刷新继续保留图表 -->
+        <TaskStatus :task="overviewTask" label="工作台汇总" :skeleton="!summary" />
+        <ContentSkeleton v-if="!summary" :task="overviewTask" :rows="6" />
+        <!-- 汇总等待结束 -->
+        <div v-else class="hero-body">
           <div class="hero-figure">
             <Metric :value="summary ? loginTotal : null" unit="次" size="xl" />
             <div class="hero-delta">
@@ -200,7 +198,7 @@ onMounted(() => {
             查看登录日志 <Icon name="arrowRight" :size="14" />
           </button>
           <button type="button" class="pill-btn" :disabled="loading" @click="refresh">
-            <Icon name="refresh" :size="14" /> 刷新
+            <Icon name="refresh" :size="14" /> {{ loading ? '刷新中' : '刷新' }}
           </button>
         </div>
       </section>
@@ -211,7 +209,8 @@ onMounted(() => {
           <span class="side-label">在线用户 · 近 1 小时</span>
           <span class="side-ico m-groove"><Icon name="activity" :size="16" /></span>
         </div>
-        <Metric :value="online?.value" unit="人" size="l" />
+        <ContentSkeleton v-if="loading && !summary" :task="overviewTask" :rows="2" />
+        <Metric v-else :value="online?.value" unit="人" size="l" />
         <div class="side-foot">
           <span class="muted">{{ online?.sub || '最近 1 小时登录' }}</span>
         </div>
@@ -221,7 +220,8 @@ onMounted(() => {
           <span class="side-label">接口调用 · 近 24 小时</span>
           <span class="side-ico m-groove"><Icon name="log" :size="16" /></span>
         </div>
-        <Metric :value="api?.value" unit="次" size="l" />
+        <ContentSkeleton v-if="loading && !summary" :task="overviewTask" :rows="2" />
+        <Metric v-else :value="api?.value" unit="次" size="l" />
         <div class="side-foot">
           <span class="muted">{{ api?.sub || '最近 24 小时操作' }}</span>
           <DeltaPill v-if="api" :value="api.delta" :up="api.up" :fresh="api.fresh" label="较前 24 小时" />
@@ -232,9 +232,10 @@ onMounted(() => {
       <section class="bento bento-third">
         <div class="bento-head">
           <SectionLabel title="近 7 天操作量" />
-          <span class="bento-meta tnum">{{ dailyTotal }} 次</span>
+          <span v-if="summary" class="bento-meta tnum">{{ dailyTotal }} 次</span>
         </div>
-        <BarChart :values="daily.map(d => Number(d.total))" :failed="daily.map(d => Number(d.failed))" :labels="dailyLabels" :highlight="daily.length ? daily.length - 1 : null" unit=" 次" />
+        <ContentSkeleton v-if="!summary" :task="overviewTask" :rows="5" fallback="汇总暂不可用，可在登录脉搏区域重试" />
+        <BarChart v-else :values="daily.map(d => Number(d.total))" :failed="daily.map(d => Number(d.failed))" :labels="dailyLabels" :highlight="daily.length ? daily.length - 1 : null" unit=" 次" />
       </section>
 
       <!-- 03 操作成功率 -->
@@ -243,7 +244,8 @@ onMounted(() => {
           <SectionLabel title="操作成功率" />
           <span class="bento-meta">{{ RANGE_TEXT[range] }}</span>
         </div>
-        <div class="ring-wrap">
+        <ContentSkeleton v-if="!summary" :task="overviewTask" :rows="5" fallback="汇总暂不可用，可在登录脉搏区域重试" />
+        <div v-else class="ring-wrap">
           <TickRing :value="summary?.successRate" label="成功" :size="164" />
           <dl class="ring-readouts">
             <div><dt>操作</dt><dd class="tnum">{{ summary?.trendTotal ?? '—' }}</dd></div>
@@ -258,7 +260,8 @@ onMounted(() => {
           <SectionLabel title="数据权限分布" />
           <span class="bento-meta">按角色范围</span>
         </div>
-        <ul v-if="scopeItems.length" class="share-list">
+        <ContentSkeleton v-if="!summary" :task="overviewTask" :rows="5" fallback="汇总暂不可用，可在登录脉搏区域重试" />
+        <ul v-else-if="scopeItems.length" class="share-list">
           <li v-for="item in scopeItems" :key="item.label" :class="`cat-${item.cat}`">
             <span class="share-label">{{ item.label }}</span>
             <span class="share-track"><i :style="{ width: `${item.w}%` }" /></span>
@@ -274,8 +277,12 @@ onMounted(() => {
           <SectionLabel title="今日操作泳道" />
           <button v-if="operLogPath" type="button" class="pill-btn" @click="router.push(operLogPath)">操作日志 <Icon name="arrowRight" :size="14" /></button>
         </div>
-        <Swimlane v-if="timeline?.lanes.length" :lanes="timeline.lanes" :now-sec="timeline.nowSec" compact :max-lanes="5" @select="openLane($event.lane.module)" />
+        <!-- 泳道加载开始。只有接口明确返回空列表才显示今天无记录。 -->
+        <TaskStatus :task="timelineTask" label="今日操作" :skeleton="!timeline" />
+        <ContentSkeleton v-if="!timeline" :task="timelineTask" />
+        <Swimlane v-else-if="timeline.lanes.length" :lanes="timeline.lanes" :now-sec="timeline.nowSec" compact :max-lanes="5" @select="openLane($event.lane.module)" />
         <EmptyState v-else title="今天还没有操作记录" icon="clock" />
+        <!-- 泳道加载结束 -->
       </section>
 
       <!-- 最近登录 -->
@@ -283,7 +290,8 @@ onMounted(() => {
         <div class="bento-head">
           <SectionLabel title="最近登录" />
         </div>
-        <div class="activity-list">
+        <ContentSkeleton v-if="!summary" :task="overviewTask" fallback="汇总暂不可用，可在登录脉搏区域重试" />
+        <div v-else class="activity-list">
           <div v-for="(a, i) in summary?.activities ?? []" :key="i" class="activity">
             <Avatar :name="String(a.who)" :size="30" />
             <div class="activity-main">

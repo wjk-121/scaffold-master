@@ -5,6 +5,7 @@ import { Field, Segmented, StatusTag, Switch, TextInput, type Column } from '@/c
 import { DictSelect, FormDialog, ListPage, PermissionButton } from '@/components/business'
 import PostLadder from '@/components/business/PostLadder.vue'
 import { systemApi } from '@/api'
+import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { useViewMode } from '@/composables/view'
 import { confirm } from '@/composables/confirm'
@@ -16,8 +17,8 @@ interface PostRow { id: number; postCode: string; postName: string; sort: number
 
 const list = useListPage<PostRow, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
-  fetch: params => systemApi.posts.list(params) as Promise<any>,
-  exporter: params => systemApi.posts.export(params),
+  fetch: (params, signal) => systemApi.posts.list(params, signal) as Promise<any>,
+  exporter: systemApi.posts.export,
   exportName: '岗位列表.csv',
 })
 
@@ -25,17 +26,12 @@ const list = useListPage<PostRow, { keyword: string; status: string }>({
 const view = useViewMode('posts', 'ladder', ['ladder', 'table'] as const, 'table')
 const VIEWS = [{ label: '阶梯', value: 'ladder' as const }, { label: '表格', value: 'table' as const }]
 const ladderRows = ref<PostRow[]>([])
-const ladderLoading = ref(false)
+// 扩展视图独立取数，重试时无需刷新整页，也不影响表格的筛选和分页。
+const ladderTask = useTask(error => toastError(error, '岗位阶梯加载失败'))
 async function loadLadder() {
-  ladderLoading.value = true
-  try {
-    const page = await systemApi.posts.list({ pageNum: 1, pageSize: 200 })
+  await ladderTask.run(({ signal }) => systemApi.posts.list({ pageNum: 1, pageSize: 200 }, signal), page => {
     ladderRows.value = page.rows as unknown as PostRow[]
-  } catch (error) {
-    toastError(error, '岗位阶梯加载失败')
-  } finally {
-    ladderLoading.value = false
-  }
+  }, () => { ladderRows.value = [] })
 }
 watch(view, (v) => { if (v === 'ladder') loadLadder() }, { immediate: true })
 
@@ -123,14 +119,14 @@ async function batchRemove(ids: (string | number)[]) {
 </script>
 
 <template>
-  <ListPage title="岗位管理" desc="岗位描述员工在组织中的职务，可在用户管理中为用户指定岗位。" table-title="岗位列表" :list="list" :columns="columns" selectable :alt-view="view === 'ladder'">
+  <ListPage title="岗位管理" desc="岗位描述员工在组织中的职务，可在用户管理中为用户指定岗位。" table-title="岗位列表" :list="list" :columns="columns" selectable :alt-view="view === 'ladder'" :alt-task="ladderTask">
     <template #actions>
       <Segmented v-model="view" label="视图" :options="VIEWS" />
       <PermissionButton perm="system:post:add" variant="primary" icon="plus" @click="openCreate">新增岗位</PermissionButton>
     </template>
 
     <template #alt>
-      <PostLadder :posts="ladderRows" :loading="ladderLoading" @edit="openEdit(ladderRows.find(r => r.id === $event.id)!)" />
+      <PostLadder :posts="ladderRows" :loading="ladderTask.loading" @edit="openEdit(ladderRows.find(r => r.id === $event.id)!)" />
     </template>
 
     <template #search>

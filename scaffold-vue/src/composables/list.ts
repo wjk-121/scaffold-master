@@ -1,5 +1,6 @@
-import { reactive, ref, shallowRef, type Ref } from 'vue'
-import type { PageResult, QueryParams } from '@/api'
+import { reactive, ref, shallowRef, toRef, type Ref } from 'vue'
+import type { DownloadOptions, PageResult, QueryParams } from '@/api'
+import { useTask, type TaskState } from './task'
 import { downloadBlob } from '@/utils/download'
 import { pushToast, toastError } from './toast'
 
@@ -11,9 +12,9 @@ import { pushToast, toastError } from './toast'
 export interface ListPageOptions<Row, Query extends Record<string, unknown>> {
   /** 查询字段初始值，重置时回到这里 */
   query: Query
-  fetch: (params: QueryParams) => Promise<PageResult<Row>>
+  fetch: (params: QueryParams, signal: AbortSignal) => Promise<PageResult<Row>>
   /** 导出：返回后端生成的文件；不提供则不显示导出 */
-  exporter?: (params: QueryParams) => Promise<Blob>
+  exporter?: (params: QueryParams, options: DownloadOptions) => Promise<Blob>
   exportName?: string
   pageSize?: number
   /** 查询参数加工：空字符串转 undefined 已内置 */
@@ -28,10 +29,13 @@ export function useListPage<Row extends Record<string, any>, Query extends Recor
   const total = ref(0)
   const page = ref(1)
   const pageSize = ref(options.pageSize ?? 10)
-  const loading = ref(false)
-  const exporting = ref(false)
+  // 查询与导出各自计时，互不打断。旧页面仍可直接读取 loading、exporting 两个状态。
+  const task = useTask(error => toastError(error, '数据加载失败'))
+  const download = useTask(error => toastError(error, '导出失败'))
+  const loading = toRef(task, 'loading')
+  const exporting = toRef(download, 'loading')
   const selected = ref<(string | number)[]>([])
-  let requestId = 0
+  const filtered = ref(false)
 
   function params(): QueryParams {
     const source = options.toParams ? options.toParams(query) : (query as QueryParams)
@@ -42,30 +46,39 @@ export function useListPage<Row extends Record<string, any>, Query extends Recor
     return result
   }
 
-  async function load() {
-    const current = ++requestId
-    loading.value = true
-    try {
-      const data = await options.fetch({ ...params(), pageNum: page.value, pageSize: pageSize.value })
-      if (current !== requestId) return
+  // 页码和每页条数跟随成功返回的数据一起更新。翻页失败时，旧内容仍对应原来的页码。
+  function requestPage(target: number, size: number) {
+    const filters = params()
+    return task.run(async ({ signal }) => {
+      let pageNum = target
+      let data = await options.fetch({ ...filters, pageNum, pageSize: size }, signal)
+      // 删除最后一条后回到仍有内容的页。请求被替换时不再补发，避免旧条件影响新查询。
+      if (!signal.aborted && !data.rows.length && pageNum > 1 && data.total > 0 && data.total <= (pageNum - 1) * size) {
+        pageNum = Math.ceil(data.total / size)
+        data = await options.fetch({ ...filters, pageNum, pageSize: size }, signal)
+      }
+      return { data, pageNum }
+    }, ({ data, pageNum }) => {
       rows.value = data.rows
       total.value = data.total
+      page.value = data.total ? pageNum : 1
+      pageSize.value = size
+      filtered.value = Object.keys(filters).length > 0
       selected.value = []
-      // 删除最后一页的最后一条后回退一页
-      if (data.rows.length === 0 && page.value > 1 && data.total > 0) {
-        page.value = Math.max(1, Math.ceil(data.total / pageSize.value))
-        await load()
-      }
-    } catch (error) {
-      if (current === requestId) toastError(error, '数据加载失败')
-    } finally {
-      if (current === requestId) loading.value = false
-    }
+    }, () => {
+      rows.value = []
+      total.value = 0
+      page.value = 1
+      selected.value = []
+    })
+  }
+
+  function load() {
+    return requestPage(page.value, pageSize.value)
   }
 
   function search() {
-    page.value = 1
-    return load()
+    return requestPage(1, pageSize.value)
   }
 
   function reset() {
@@ -74,34 +87,27 @@ export function useListPage<Row extends Record<string, any>, Query extends Recor
   }
 
   function setPage(value: number) {
-    page.value = value
-    return load()
+    return requestPage(value, pageSize.value)
   }
 
   function setPageSize(value: number) {
-    pageSize.value = value
-    page.value = 1
-    return load()
+    return requestPage(1, value)
   }
 
   async function exportData() {
-    if (!options.exporter) return
-    exporting.value = true
-    try {
-      const blob = await options.exporter(params())
+    const exporter = options.exporter
+    if (!exporter || exporting.value) return
+    const filters = params()
+    await download.run(context => exporter(filters, context), blob => {
       downloadBlob(blob, options.exportName ?? 'export.csv')
-      pushToast('已导出当前查询结果', 'ok')
-    } catch (error) {
-      toastError(error, '导出失败')
-    } finally {
-      exporting.value = false
-    }
+      pushToast('导出文件已生成，已交给浏览器下载', 'ok')
+    })
   }
 
   if (options.immediate !== false) load()
 
   return {
-    query, rows, total, page, pageSize, loading, exporting, selected,
+    query, rows, total, page, pageSize, loading, exporting, selected, filtered, task, download,
     load, search, reset, setPage, setPageSize, exportData,
     canExport: Boolean(options.exporter),
   }
@@ -115,6 +121,9 @@ export interface ListPageState {
   page: Ref<number>
   pageSize: Ref<number>
   loading: Ref<boolean>
+  task: TaskState
+  download: TaskState
+  filtered: Ref<boolean>
   exporting: Ref<boolean>
   selected: Ref<(string | number)[]>
   load: () => Promise<void>
@@ -129,8 +138,8 @@ export interface ListPageState {
 /* ── 树形列表（菜单、部门）：不分页，其余能力与 useListPage 一致 ── */
 export interface TreeListOptions<Row, Query extends Record<string, unknown>> {
   query: Query
-  fetch: (params: QueryParams) => Promise<Row[]>
-  exporter?: (params: QueryParams) => Promise<Blob>
+  fetch: (params: QueryParams, signal: AbortSignal) => Promise<Row[]>
+  exporter?: (params: QueryParams, options: DownloadOptions) => Promise<Blob>
   exportName?: string
 }
 
@@ -140,9 +149,9 @@ export function useTreeListPage<Row extends Record<string, any>, Query extends R
     exporter: options.exporter,
     exportName: options.exportName,
     pageSize: Number.MAX_SAFE_INTEGER,
-    fetch: async params => {
+    fetch: async (params, signal) => {
       const { pageNum: _pageNum, pageSize: _pageSize, ...rest } = params
-      const rows = await options.fetch(rest)
+      const rows = await options.fetch(rest, signal)
       const count = (nodes: Row[]): number => nodes.reduce((n, node) => n + 1 + count((node.children ?? []) as Row[]), 0)
       return { rows, total: count(rows), pageNum: 1, pageSize: rows.length }
     },

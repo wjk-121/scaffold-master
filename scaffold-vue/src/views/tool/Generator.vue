@@ -6,6 +6,8 @@ import { Button, Checkbox, Field, Modal, Tag, TextInput, type Column } from '@/c
 import { ListPage, PermissionButton } from '@/components/business'
 import GeneratorPipeline from '@/components/business/GeneratorPipeline.vue'
 import { portalApi } from '@/api'
+import { useTask } from '@/composables/task'
+import TaskStatus from '@/components/ui/TaskStatus.vue'
 import { useListPage } from '@/composables/list'
 import { pushToast, toastError } from '@/composables/toast'
 import { downloadBlob } from '@/utils/download'
@@ -14,7 +16,7 @@ interface TableRow { id: number; tableName: string; tableComment: string; classN
 
 const list = useListPage<TableRow, { keyword: string }>({
   query: { keyword: '' },
-  fetch: params => portalApi.generator.tables.list(params) as Promise<any>,
+  fetch: (params, signal) => portalApi.generator.tables.list(params, signal) as Promise<any>,
 })
 
 const columns: Column[] = [
@@ -29,26 +31,25 @@ const columns: Column[] = [
 /* ── 导入 ── */
 const importOpen = ref(false)
 const importKeyword = ref('')
-const importLoading = ref(false)
+const candidatesTask = useTask(error => toastError(error, '数据库表加载失败'))
 const importing = ref(false)
 const candidates = ref<Array<{ tableName: string; tableComment: string; imported: boolean }>>([])
 const picked = ref<string[]>([])
 
 async function openImport() {
+  candidatesTask.reset()
+  candidates.value = []
   importOpen.value = true
   picked.value = []
   await loadCandidates()
 }
 
 async function loadCandidates() {
-  importLoading.value = true
-  try {
-    candidates.value = (await portalApi.generator.tables.importable({ keyword: importKeyword.value })) as any
-  } catch (error) {
-    toastError(error, '数据库表加载失败')
-  } finally {
-    importLoading.value = false
-  }
+  // 这里只重试读取候选表，不重复执行用户确认后的导入操作。
+  const keyword = importKeyword.value
+  await candidatesTask.run(({ signal }) => portalApi.generator.tables.importable({ keyword }, signal), result => {
+    candidates.value = result as unknown as typeof candidates.value
+  }, () => { candidates.value = []; picked.value = [] })
 }
 
 function togglePick(name: string) {
@@ -62,6 +63,7 @@ async function doImport() {
     await portalApi.generator.tables.import({ tableNames: picked.value })
     pushToast(`已导入 ${picked.value.length} 张表`)
     importOpen.value = false
+    candidatesTask.reset()
     await list.search()
   } catch (error) {
     toastError(error, '导入失败')
@@ -141,13 +143,15 @@ async function generate(row: TableRow) {
     </template>
 
     <!-- 导入 -->
-    <Modal :open="importOpen" title="导入数据表" sub="从当前数据库选择要生成代码的表" :width="620" @close="importOpen = false">
+    <Modal :open="importOpen" title="导入数据表" sub="从当前数据库选择要生成代码的表" :width="620" @close="importOpen = false; candidatesTask.reset()">
       <form class="import-search" @submit.prevent="loadCandidates">
         <TextInput v-model="importKeyword" icon="search" placeholder="表名 / 表说明" clearable />
-        <Button type="submit" :loading="importLoading">查询</Button>
+        <Button type="submit" :loading="candidatesTask.loading" loading-text="查询中">查询</Button>
       </form>
+      <!-- 候选表加载开始，保留原来的五行骨架和选中项 -->
+      <TaskStatus :task="candidatesTask" label="候选表" :skeleton="!candidates.length" />
       <div class="import-list m-groove">
-        <div v-if="importLoading && !candidates.length" style="padding: 12px">
+        <div v-if="candidatesTask.loading && !candidates.length" :style="{ padding: '12px', visibility: candidatesTask.visible ? 'visible' : 'hidden' }">
           <span v-for="i in 5" :key="i" class="skeleton" :style="{ width: `${50 + (i * 11) % 40}%`, margin: '12px 0' }" />
         </div>
         <div
@@ -162,12 +166,13 @@ async function generate(row: TableRow) {
           <span v-hint.overflow class="muted ellipsis" style="flex: 1">{{ c.tableComment || '未填写表说明' }}</span>
           <Tag v-if="c.imported">已导入</Tag>
         </div>
-        <div v-if="!importLoading && !candidates.length" class="select-empty" style="padding: 28px">没有可导入的表</div>
+        <div v-if="!candidatesTask.loading && !candidatesTask.error && !candidates.length" class="select-empty" style="padding: 28px">没有可导入的表</div>
       </div>
+      <!-- 候选表加载结束 -->
       <template #footer>
         <span class="soft" style="margin-right: auto; font-size: 12px">已选 {{ picked.length }} 张</span>
-        <Button variant="ghost" @click="importOpen = false">取消</Button>
-        <Button variant="primary" :disabled="!picked.length" :loading="importing" @click="doImport">导入</Button>
+        <Button variant="ghost" @click="importOpen = false; candidatesTask.reset()">取消</Button>
+        <Button variant="primary" :disabled="!picked.length" :loading="importing" loading-text="正在导入…" @click="doImport">导入</Button>
       </template>
     </Modal>
 

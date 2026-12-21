@@ -1,6 +1,6 @@
 # 通用后台管理脚手架项目地图
 
-> 2026-12-20 更新。历史核对结果保留在变更记录。新增认证路径已做编译、隔离测试和浏览器模拟检查，真实库与手机推送待联调。
+> 2026-12-21 更新。新增等待、导出进度和重试路径。历史核对结果保留在变更记录。新增认证路径已做编译、隔离测试和浏览器模拟检查，真实库与手机推送待联调。
 
 ## 一、项目总览
 
@@ -62,6 +62,7 @@
 | 公共能力 | 文件入口 | 用途 |
 | --- | --- | --- |
 | 列表模板与数据状态 | `components/business/ListPage.vue`、`composables/list.ts` | 查询、重置、分页、导出、勾选、底部批量浮条及树列表；`altView` + `#alt` 换成画布 / 看板 / 矩阵 |
+| 等待与恢复 | `composables/task.ts`、`components/ui/TaskStatus.vue`、`ContentSkeleton.vue`、`ProgressBar.vue`、`utils/progress.ts` | `useTask` 管理等待、停止、重试与上次成功时间。`useResource` 按查询对象管理数据。表格、图表和弹窗按区域显示结果 |
 | 版式组件 | `components/business/OrgCanvas.vue`、`BoardView.vue`、`PermissionMatrix.vue`、`PostLadder.vue`、`PermissionTrace.vue`、`MenuStarMap.vue`、`DictSwatchbook.vue`、`GeneratorPipeline.vue`、`composables/view.ts` | 组织画布、看板分列（拖拽 + 键盘移动）、角色权限矩阵、岗位阶梯、权限溯源（三层下钻）、导航星系（三层下钻）、字典样本册、生成流水线、按页面记忆视图 |
 | 图谱与问答 | `components/charts/RelationGraph.vue`、`composables/neural.ts`、`components/business/InsightPanel.vue`、`AskDock.vue`、`composables/ask.ts`、`composables/viewport.ts`、`components/NeuralNet.vue` | 通用关系图（弹簧布局变形、脉冲、扇形触须；`variant="stage"` 为珍珠玻璃图谱舞台）、舞台 Canvas 绘制件（珍珠球、玻璃刻度表盘、连线与脉冲、背景网络、轨道、台阶光柱）、分析栏、问答坞、本地规则问答引擎、共享视口平移缩放、登录神经网络背景 |
 | 仪器化组件 | `components/ui/Metric.vue`、`Odometer.vue`、`SectionLabel.vue`、`SpecPlate.vue`、`DeltaPill.vue`、`Ruler.vue`、`HoverCard.vue` | 显示级读数、逐位滚动、编号眉标、规格铭牌、环比、刻度尺、悬停名片 |
@@ -75,6 +76,12 @@
 | 样式 | `styles/tokens.css`、`base.css`、`materials.css`、`components.css`、`instruments.css`、`layout.css`、`pages.css` | 顺序加载的七层样式 |
 
 ## 四、场景剧本
+
+**页面与局部等待**　`router/index.ts` 跟踪正在打开的页面 → `App.vue` 显示顶部进度条。导航完成、失败或取消时收起。各区域再由 `useTask` 或 `useResource` 单独计时。流动条复用 `composables/motion.ts` 中的动画循环。
+
+**列表重试**　`ListPage` → `useListPage` / `useTreeListPage` 固定本次条件 → `api/system.ts` 或 `api/portal.ts` → `api/http.ts`。可选参数 `signal` 是浏览器的停止信号，不进查询字段。共用表格数据的画布沿用列表状态，独立查询的视图通过 `altTask` 传入自己的等待状态。字典抽屉、生成器候选表和代码预览也按各自的请求恢复。
+
+**列表导出**　导出按钮 → `list.exportData` → 各模块原有导出接口 → `httpClient.download` 逐块接收文件 → `downloadBlob` 交给浏览器保存。`onProgress` 是接收进度回调，`received` 是已接收字节数，`total` 是可信的文件总字节数。停止接收或文件不完整时不会交付残缺文件。后端接口和数据库结构未调整。
 
 **首次进入**　`Login.vue` → `composables/access.ts` → `AccessController` → `InstallationService` → `InstallationMapper`。安装记录与唯一管理员由 `sys_installation` 维护，普通用户接口禁止修改。预览入口不调用后端。
 
@@ -172,7 +179,7 @@
 - 验证码保存在 Redis、验证时消费；接口仅返回图片与题目标识。
 - `session.ts` 统一管理 localStorage / sessionStorage；会话清理两处都清，外观设置独立保留。
 - `sessionVersion` 阻止旧菜单 / 用户请求写回；旧 token 的 401 不能清除新账号会话。
-- 字典、部门缓存随账号切换清除；列表以请求序号避免晚到结果覆盖新查询。
+- 字典、部门缓存随账号切换清除。列表在新查询开始时中止上一次读取，并在接收结果时再次核对请求，防止晚到结果覆盖新查询。
 - MySQL 时区以连接属性传递并强制到会话；不修改实例全局时区。
 - 初始化 SQL 是新项目起点，不是旧库的自动升级迁移；`DbInit fix` 会删除整个目标库。
 - 日志表、关联表、生成字段表不强制使用全部四个业务审计字段；`sys_file` 为保留表，当前没有上传业务接口。

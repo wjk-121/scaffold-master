@@ -39,7 +39,7 @@ async function submit() {
     <slot name="extra" />
     <template #footer>
       <Button variant="ghost" @click="emit('close')">取消</Button>
-      <Button variant="primary" :loading="saving" @click="submit">{{ submitText }}</Button>
+      <Button variant="primary" :loading="saving" :loading-text="submitText === '保存' ? '正在保存…' : '正在提交…'" @click="submit">{{ submitText }}</Button>
     </template>
   </Modal>
 </template>

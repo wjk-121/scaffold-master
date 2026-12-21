@@ -45,15 +45,15 @@ export function createPortalApi(client: HttpClient) {
   return {
     health: () => client.get<HealthStatus>('/health'),
     dashboard: {
-      summary: (query?: QueryParams) => client.get<DashboardSummary>('/dashboard/summary', query),
+      summary: (query?: QueryParams, signal?: AbortSignal) => client.get<DashboardSummary>('/dashboard/summary', query, signal),
     },
     generator: {
       tables: {
-        list: (query?: QueryParams) => client.get<PageResult<Record<string, unknown>>>('/tool/generator/tables', query),
-        importable: (query?: QueryParams) => client.get<Record<string, unknown>[]>('/tool/generator/importable-tables', query),
+        list: (query?: QueryParams, signal?: AbortSignal) => client.get<PageResult<Record<string, unknown>>>('/tool/generator/tables', query, signal),
+        importable: (query?: QueryParams, signal?: AbortSignal) => client.get<Record<string, unknown>[]>('/tool/generator/importable-tables', query, signal),
         import: (body: GeneratorImportRequest) => client.post<Record<string, unknown>>('/tool/generator/import', body),
-        columns: (id: number) => client.get<Record<string, unknown>[]>(`/tool/generator/tables/${id}/columns`),
-        preview: (id: number) => client.get<GeneratorPreview>(`/tool/generator/tables/${id}/preview`),
+        columns: (id: number, signal?: AbortSignal) => client.get<Record<string, unknown>[]>(`/tool/generator/tables/${id}/columns`, undefined, signal),
+        preview: (id: number, signal?: AbortSignal) => client.get<GeneratorPreview>(`/tool/generator/tables/${id}/preview`, undefined, signal),
         update: (id: number, body: GeneratorTableUpdate) => client.put<void>(`/tool/generator/tables/${id}`, body),
         generate: (id: number) => client.post<Record<string, unknown>>(`/tool/generator/tables/${id}/generate`),
         download: (id: number) => client.download(`/tool/generator/tables/${id}/download`),

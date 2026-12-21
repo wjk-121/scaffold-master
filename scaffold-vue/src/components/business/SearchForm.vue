@@ -11,7 +11,7 @@ const emit = defineEmits<{ (e: 'search'): void; (e: 'reset'): void }>()
     <slot />
     <div class="search-actions">
       <Button variant="ghost" icon="refresh" @click="emit('reset')">重置</Button>
-      <Button variant="primary" icon="search" type="submit" :loading="loading">查询</Button>
+      <Button variant="primary" icon="search" type="submit" :loading="loading" loading-text="查询中">查询</Button>
     </div>
   </form>
 </template>

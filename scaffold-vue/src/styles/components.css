@@ -656,10 +656,36 @@
   height: 12px;
   border-radius: 999px;
   background: rgba(var(--shade), .08);
-  animation: pulse 1.4s ease-in-out infinite;
+  /* 低对比度呼吸，不让多列同时闪烁。减少动态模式下只保留轮廓。 */
+  animation: pulse 1.8s ease-in-out infinite;
 }
 :root[data-theme="dark"] .skeleton { background: rgba(255, 255, 255, .07); }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+
+/* ── 加载与重试开始。进度槽贴在面板边缘，短条为槽宽的三分之一，往返两倍自身宽度。 ── */
+.task-track { height: 3px; overflow: hidden; border-radius: 999px; background: var(--blue-soft); }
+.task-track > span { display: block; height: 100%; background: var(--blue); border-radius: inherit; }
+.task-track > .is-indefinite { width: 33.3333%; }
+.route-progress { position: fixed; inset: 0 0 auto; z-index: 2000; pointer-events: none; }
+.task-line { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 10px 0; }
+.task-copy { display: flex; flex: 1 1 150px; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; overflow-wrap: anywhere; min-width: 0; font-size: 12px; color: var(--ink-muted); }
+.task-copy > :first-child { font-size: 13px; font-weight: 620; color: var(--ink); }
+.task-error { background: var(--red-soft); border-radius: var(--r-sm); padding: 12px 16px; }
+.task-error > svg { flex: none; color: var(--red-text); }
+.task-error.is-stopped { background: var(--blue-soft); }
+.task-error.is-stopped > svg { color: var(--blue); }
+/* 状态条放在表格的横向滚动区外，手机上无需左右拖动就能找到重试。 */
+.panel > .task-error { margin: 0 var(--cell-px) 12px; }
+.panel > .task-status > .task-line { padding: 0 var(--cell-px) 12px; }
+.content-skeleton { display: grid; gap: 18px; padding: 16px 0; width: 100%; align-content: center; }
+.content-skeleton .skeleton:nth-child(3n+1) { width: 54%; }
+.content-skeleton .skeleton:nth-child(3n+2) { width: 90%; }
+.content-skeleton .skeleton:nth-child(3n) { width: 72%; }
+.icon-btn .spinner { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  .skeleton, .spinner { animation: none; }
+}
+/* ── 加载与重试结束 ── */
 
 /* ── 树 ─────────────────────────────────────────────────────── */
 .tree { display: flex; flex-direction: column; gap: 1px; }

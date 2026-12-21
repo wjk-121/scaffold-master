@@ -1,4 +1,5 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { shallowRef } from 'vue'
+import { createRouter, createWebHistory, type RouteLocationNormalized, type RouteRecordRaw } from 'vue-router'
 import { setUnauthorizedHandler } from '@/api'
 import { authed, clearSession, dynamicRoutes, loadRoutes, navGroups, refreshUser, sessionVersion, setSessionRouteReset } from '@/composables/auth'
 import { pushToast } from '@/composables/toast'
@@ -65,6 +66,22 @@ async function ensureRoutes() {
   }
 }
 
+// 顶部条只跟随路由切换，不等待页面内部的所有请求。旧导航结束时不能误关随后发起的导航。
+export const navigating = shallowRef(false)
+let pending: RouteLocationNormalized | undefined
+let delay: ReturnType<typeof setTimeout> | undefined
+function finishNavigation(to: RouteLocationNormalized) {
+  if (pending !== to) return
+  pending = undefined
+  clearTimeout(delay)
+  navigating.value = false
+}
+router.beforeEach(to => {
+  if (!pending) delay = setTimeout(() => { navigating.value = true }, 300)
+  pending = to
+})
+router.onError((_error, to) => finishNavigation(to))
+
 router.beforeEach(async (to) => {
   if (to.meta.public) {
     return authed.value && to.name === 'login' ? { path: '/' } : true
@@ -89,7 +106,9 @@ router.beforeEach(async (to) => {
   return true
 })
 
-router.afterEach((to) => {
+router.afterEach((to, _from, failure) => {
+  finishNavigation(to)
+  if (failure) return
   const title = to.meta.title as string | undefined
   document.title = title ? `${title} · ${APP.name}` : APP.name
 })

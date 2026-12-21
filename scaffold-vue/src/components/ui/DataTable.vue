@@ -3,6 +3,8 @@ import { computed, nextTick, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import Checkbox from './Checkbox.vue'
 import EmptyState from './EmptyState.vue'
+import TaskStatus from './TaskStatus.vue'
+import type { TaskState } from '@/composables/task'
 import { revealRows } from '@/composables/motion'
 import { vHint } from '@/directives/hint'
 
@@ -15,6 +17,9 @@ export interface Column {
   className?: string
 }
 
+// 增加状态提示后模板有两个根节点，仍把外部传入的样式、标识和事件交给原表格容器。
+defineOptions({ inheritAttrs: false })
+
 const props = withDefaults(defineProps<{
   columns: Column[]
   data: Row[]
@@ -22,6 +27,8 @@ const props = withDefaults(defineProps<{
   selectable?: boolean
   selected?: (string | number)[]
   loading?: boolean
+  /** 传入查询状态后，首屏失败、刷新失败和查询结果为空分别呈现。旧调用只传 loading 仍可使用。 */
+  task?: TaskState
   emptyText?: string
   /** 树形表格：按 children 展开，首列带缩进与展开按钮 */
   tree?: boolean
@@ -119,7 +126,10 @@ defineExpose({ expandAll, collapseAll })
 </script>
 
 <template>
-  <div class="table-wrap">
+  <!-- 请求反馈开始。放在横向滚动区域外，失败时保留表头、上次数据和原有勾选。 -->
+  <TaskStatus v-if="task" :task="task" label="数据" :skeleton="!data.length" />
+  <!-- 请求反馈结束 -->
+  <div v-bind="$attrs" class="table-wrap">
     <table class="table" :style="minWidth ? { minWidth: `${minWidth}px` } : undefined" :aria-busy="loading">
       <thead>
         <tr>
@@ -133,14 +143,14 @@ defineExpose({ expandAll, collapseAll })
       </thead>
       <tbody ref="body">
         <template v-if="loading && !data.length">
-          <tr v-for="i in 6" :key="`sk${i}`">
+          <tr v-for="i in 6" :key="`sk${i}`" aria-hidden="true" :style="task && !task.visible ? { visibility: 'hidden' } : undefined">
             <td v-if="selectable" class="col-check"><span class="skeleton" style="width: 17px; height: 17px; border-radius: 5px" /></td>
             <td v-for="(col, ci) in columns" :key="col.key">
               <span class="skeleton" :style="{ width: `${36 + ((i * 7 + ci * 13) % 48)}%` }" />
             </td>
           </tr>
         </template>
-        <tr v-else-if="!flatRows.length">
+        <tr v-else-if="!flatRows.length && !task?.error">
           <td :colspan="colspan" style="height: auto"><EmptyState :title="emptyText" /></td>
         </tr>
         <template v-else>
@@ -148,7 +158,7 @@ defineExpose({ expandAll, collapseAll })
             v-for="item in flatRows"
             :key="item.row[rowKey]"
             :class="['data-row', selected.includes(item.row[rowKey]) && 'is-selected']"
-            :style="loading ? { opacity: .55 } : undefined"
+            :style="loading && (!task || task.visible) ? { opacity: .55 } : undefined"
             @click="emit('row-click', item.row)"
           >
             <td v-if="selectable" class="col-check">

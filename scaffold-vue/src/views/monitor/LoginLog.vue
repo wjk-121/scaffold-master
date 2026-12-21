@@ -9,6 +9,9 @@ import HeatGrid from '@/components/charts/HeatGrid.vue'
 import { systemApi, type LoginHeatmap, type LoginLogStats, type StatsRange } from '@/api'
 import { useViewMode } from '@/composables/view'
 import { revealCascade } from '@/composables/motion'
+import { useResource } from '@/composables/task'
+import TaskStatus from '@/components/ui/TaskStatus.vue'
+import ContentSkeleton from '@/components/ui/ContentSkeleton.vue'
 import { useListPage } from '@/composables/list'
 import { confirm } from '@/composables/confirm'
 import { pushToast, toastError } from '@/composables/toast'
@@ -17,8 +20,8 @@ interface LoginRow { id: number; username: string; status: number; msg?: string;
 
 const list = useListPage<LoginRow, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
-  fetch: params => systemApi.loginLogs.list(params) as Promise<any>,
-  exporter: params => systemApi.loginLogs.export(params),
+  fetch: (params, signal) => systemApi.loginLogs.list(params, signal) as Promise<any>,
+  exporter: systemApi.loginLogs.export,
   exportName: '登录日志.csv',
 })
 
@@ -36,36 +39,29 @@ const STATUSES = [{ label: '全部结果', value: '' }, { label: '成功', value
 /* ── 01 概览 / 02 趋势 ── */
 const RANGES = [{ label: '24 小时', value: '24h' as StatsRange }, { label: '7 天', value: '7d' as StatsRange }, { label: '30 天', value: '30d' as StatsRange }]
 const range = ref<StatsRange>('24h')
-const stats = ref<LoginLogStats | null>(null)
+// 概览和趋势来自同一份统计，切换范围只更新这份数据，明细列表保持独立。
+const { data: stats, task: statsTask, load: readStats } = useResource<LoginLogStats>(error => toastError(error, '统计加载失败'))
 const series = computed(() => stats.value?.series ?? [])
 
-async function loadStats() {
-  try {
-    stats.value = await systemApi.loginLogs.stats(range.value)
-  } catch (error) {
-    toastError(error, '统计加载失败')
-  }
+function loadStats() {
+  const period = range.value
+  return readStats(signal => systemApi.loginLogs.stats(period, signal), period)
 }
 /* ── 02 热力：星期 × 小时；03 异常：失败聚合告警，点卡片带条件筛选明细 ── */
 const trendView = useViewMode('loginlog.trend', 'heat', ['heat', 'trend'] as const)
 const TREND_VIEWS = [{ label: '热力', value: 'heat' as const }, { label: '趋势', value: 'trend' as const }]
-const heat = ref<LoginHeatmap | null>(null)
-const heatLoading = ref(false)
+const { data: heat, task: heatTask, load: readHeat } = useResource<LoginHeatmap>(error => toastError(error, '登录热力加载失败'))
 const heatDays = computed<7 | 30>(() => (range.value === '30d' ? 30 : 7))
 const alerts = ref<HTMLElement | null>(null)
 
-async function loadHeat() {
-  heatLoading.value = true
-  try {
-    heat.value = await systemApi.loginLogs.heatmap(heatDays.value)
-    await nextTick()
-    revealCascade(alerts.value, '.alert-card', 0.06)
-  } catch (error) {
-    toastError(error, '登录热力加载失败')
-  } finally {
-    heatLoading.value = false
-  }
+// 直接观察成功返回的数据，让点击重试后出现的告警卡片也保留原有进场动效。
+function loadHeat() {
+  const days = heatDays.value
+  return readHeat(signal => systemApi.loginLogs.heatmap(days, signal), days)
 }
+watch(heat, value => {
+  if (value) nextTick(() => revealCascade(alerts.value, '.alert-card', 0.06))
+})
 
 function inspect(item: LoginHeatmap['anomalies'][number]) {
   list.query.keyword = item.key
@@ -124,7 +120,11 @@ async function clearAll() {
           <SectionLabel title="概览" />
           <Segmented v-model="range" label="统计范围" :options="RANGES" />
         </div>
-        <div class="readout-strip">
+        <!-- 统计等待开始，未取得数据时不显示误导性的零值 -->
+        <TaskStatus :task="statsTask" label="统计" :skeleton="!stats" />
+        <ContentSkeleton v-if="!stats" :task="statsTask" :rows="2" />
+        <!-- 统计等待结束 -->
+        <div v-else class="readout-strip">
           <Metric label="登录次数" :value="stats?.total" unit="次" />
           <Metric label="成功率" :value="stats?.successRate" :decimals="1" unit="%" />
           <Metric label="失败" :value="stats?.failed" unit="次" :class="{ 'is-alert': stats?.failed }" />
@@ -141,7 +141,12 @@ async function clearAll() {
             <Segmented v-model="trendView" label="趋势视图" :options="TREND_VIEWS" />
           </span>
         </div>
-        <HeatGrid v-if="trendView === 'heat'" :cells="heat?.cells ?? []" :loading="heatLoading" />
+        <!-- 热力图和趋势图等待开始，共用各自来源的重试状态 -->
+        <TaskStatus v-if="trendView === 'heat'" :task="heatTask" label="登录热力" :skeleton="!heat" />
+        <ContentSkeleton v-if="trendView === 'heat' ? !heat : !stats" :task="trendView === 'heat' ? heatTask : statsTask"
+          :rows="7" :fallback="trendView === 'trend' ? '趋势暂不可用，可在概览区域重试' : undefined" />
+        <!-- 热力图和趋势图等待结束 -->
+        <HeatGrid v-else-if="trendView === 'heat'" :cells="heat?.cells ?? []" :loading="heatTask.loading" />
         <TrendChart
           v-else
           :values="series.map(b => b.total)"
@@ -161,7 +166,11 @@ async function clearAll() {
           <SectionLabel title="异常聚合" />
           <span class="bento-meta">同一 IP 或账号失败 ≥ {{ heat?.threshold ?? 5 }} 次</span>
         </div>
-        <div v-if="heat?.anomalies.length" ref="alerts" class="alert-grid">
+        <!-- 异常聚合等待开始，热力图失败时不能误报一切正常 -->
+        <TaskStatus v-if="trendView !== 'heat'" :task="heatTask" label="异常聚合" :skeleton="!heat" />
+        <ContentSkeleton v-if="!heat" :task="heatTask" :rows="2" :fallback="trendView === 'heat' ? '异常聚合暂不可用，可在登录热力区域重试' : undefined" />
+        <!-- 异常聚合等待结束 -->
+        <div v-else-if="heat.anomalies.length" ref="alerts" class="alert-grid">
           <button v-for="a in heat.anomalies" :key="`${a.kind}-${a.key}`" type="button" class="alert-card" :aria-label="`查看 ${a.key} 的失败记录`" @click="inspect(a)">
             <span class="alert-head">
               <span class="alert-kind">{{ a.kind === 'ip' ? 'IP 来源' : '登录账号' }}</span>

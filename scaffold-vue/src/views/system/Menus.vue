@@ -18,8 +18,8 @@ import { componentPath, maxLength, permission, required, routePath, sortOrder, t
 
 const list = useTreeListPage<Menu, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
-  fetch: params => systemApi.menus.tree(params) as unknown as Promise<Menu[]>,
-  exporter: params => systemApi.menus.export(params),
+  fetch: (params, signal) => systemApi.menus.tree(params, signal) as unknown as Promise<Menu[]>,
+  exporter: systemApi.menus.export,
   exportName: '菜单列表.csv',
 })
 

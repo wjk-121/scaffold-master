@@ -7,6 +7,7 @@ import { DictSelect, FormDialog, ListPage, PermissionButton } from '@/components
 import DictSwatchbook from '@/components/business/DictSwatchbook.vue'
 import { useViewMode } from '@/composables/view'
 import { systemApi } from '@/api'
+import { useTask } from '@/composables/task'
 import { useListPage } from '@/composables/list'
 import { confirm } from '@/composables/confirm'
 import { invalidateDict } from '@/composables/dict'
@@ -26,8 +27,8 @@ const TONES = [
 
 const list = useListPage<TypeRow, { keyword: string; status: string }>({
   query: { keyword: '', status: '' },
-  fetch: params => systemApi.dictTypes.list(params) as Promise<any>,
-  exporter: params => systemApi.dictTypes.export(params),
+  fetch: (params, signal) => systemApi.dictTypes.list(params, signal) as Promise<any>,
+  exporter: systemApi.dictTypes.export,
   exportName: '字典类型.csv',
 })
 
@@ -44,17 +45,13 @@ const columns: Column[] = [
 const view = useViewMode('dict', 'book', ['book', 'table'] as const, 'table')
 const VIEWS = [{ label: '样本册', value: 'book' as const }, { label: '表格', value: 'table' as const }]
 const allTypes = ref<TypeRow[]>([])
-const typesLoading = ref(false)
+// 扩展视图独立取数，重试时无需刷新整页，也不影响表格的筛选和分页。
+const typesTask = useTask(error => toastError(error, '字典类型加载失败'))
 const book = ref<{ reload: (dictType: string) => Promise<void> } | null>(null)
 async function loadAllTypes() {
-  typesLoading.value = true
-  try {
-    allTypes.value = (await systemApi.dictTypes.list({ pageNum: 1, pageSize: 200 })).rows as unknown as TypeRow[]
-  } catch (error) {
-    toastError(error, '字典类型加载失败')
-  } finally {
-    typesLoading.value = false
-  }
+  await typesTask.run(({ signal }) => systemApi.dictTypes.list({ pageNum: 1, pageSize: 200 }, signal), page => {
+    allTypes.value = page.rows as unknown as TypeRow[]
+  }, () => { allTypes.value = [] })
 }
 watch(view, (v) => { if (v === 'book') loadAllTypes() }, { immediate: true })
 
@@ -120,7 +117,7 @@ async function removeType(row: TypeRow) {
 /* ── 字典数据（抽屉） ── */
 const current = ref<TypeRow | null>(null)
 const items = ref<DataRow[]>([])
-const itemsLoading = ref(false)
+const itemsTask = useTask(error => toastError(error, '字典数据加载失败'))
 const itemColumns: Column[] = [
   { key: 'label', title: '标签' },
   { key: 'value', title: '键值' },
@@ -130,20 +127,18 @@ const itemColumns: Column[] = [
 ]
 
 async function openData(row: TypeRow) {
+  // 换字典时清掉上一份数据，慢响应不得串到另一个字典的抽屉。
+  itemsTask.reset()
+  items.value = []
   current.value = row
   await loadItems()
 }
 
 async function loadItems() {
   if (!current.value) return
-  itemsLoading.value = true
-  try {
-    items.value = (await systemApi.dictData.list(current.value.dictType)) as unknown as DataRow[]
-  } catch (error) {
-    toastError(error, '字典数据加载失败')
-  } finally {
-    itemsLoading.value = false
-  }
+  const type = current.value.dictType
+  await itemsTask.run(({ signal }) => systemApi.dictData.list(type, signal),
+    result => { items.value = result as unknown as DataRow[] }, () => { items.value = [] })
 }
 
 interface DataForm { id?: number; label: string; value: string; tone: string; sort: string | number | null; def: boolean; status: number; remark: string }
@@ -209,12 +204,12 @@ async function removeData(row: DataRow) {
 </script>
 
 <template>
-  <ListPage title="字典管理" desc="维护各业务页面的下拉选项和状态标签，统一选项名称、取值和显示样式。" table-title="字典类型" :list="list" :columns="columns" :min-width="860" :alt-view="view === 'book'">
+  <ListPage title="字典管理" desc="维护各业务页面的下拉选项和状态标签，统一选项名称、取值和显示样式。" table-title="字典类型" :list="list" :columns="columns" :min-width="860" :alt-view="view === 'book'" :alt-task="typesTask">
     <template #alt>
       <DictSwatchbook
         ref="book"
         :types="allTypes"
-        :loading="typesLoading"
+        :loading="typesTask.loading"
         @create-item="openDataCreate($event as TypeRow)"
         @edit-item="(type, item) => openDataEdit(item as DataRow, type as TypeRow)"
         @edit-type="openTypeEdit($event as TypeRow)"
@@ -264,13 +259,13 @@ async function removeData(row: DataRow) {
       </Field>
     </FormDialog>
 
-    <Drawer :open="Boolean(current)" :title="current?.dictName" :sub="current?.dictType" :width="600" @close="current = null">
+    <Drawer :open="Boolean(current)" :title="current?.dictName" :sub="current?.dictType" :width="600" @close="current = null; itemsTask.reset()">
       <div class="drawer-toolbar">
-        <span class="soft" style="font-size: 12px">共 {{ items.length }} 项，按排序显示</span>
+        <span class="soft" style="font-size: 12px">{{ itemsTask.updatedAt ? '共 ' + items.length : '—' }} 项，按排序显示</span>
         <PermissionButton perm="system:dict:add" variant="primary" size="sm" icon="plus" @click="openDataCreate()">新增数据</PermissionButton>
       </div>
       <div class="m-surface panel" style="overflow: hidden">
-        <DataTable :columns="itemColumns" :data="items" :loading="itemsLoading" :min-width="480" empty-text="还没有字典数据">
+        <DataTable :columns="itemColumns" :data="items" :loading="itemsTask.loading" :task="itemsTask" :min-width="480" empty-text="还没有字典数据">
           <template #cell-label="{ row }">
             <span style="display: inline-flex; align-items: center; gap: 6px">
               <Tag :tone="row.tone" dot>{{ row.label }}</Tag>
