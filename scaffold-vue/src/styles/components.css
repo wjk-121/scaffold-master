@@ -175,8 +175,12 @@
 
 .select-menu {
   position: fixed;
+  /* 首次测量从视口原点开始，避免继承页面滚动后的静态位置。实际坐标由 Floating UI 写入。 */
+  top: 0;
+  left: 0;
   z-index: 120;
-  min-width: 160px;
+  /* 常规宽度由公共定位逻辑保证。放大或极窄屏幕下允许再缩小，让菜单两边都能看见。 */
+  min-width: 0;
   max-height: 300px;
   display: flex;
   flex-direction: column;

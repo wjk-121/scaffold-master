@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ref } from 'vue'
 import IconButton from './IconButton.vue'
 import { overlayEnter, overlayLeave } from '@/composables/motion'
-import { createFocusTrap } from '@/composables/focus'
+import { useDialogFocus } from '@/composables/focus'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -17,35 +17,11 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const panel = ref<HTMLElement | null>(null)
-const trap = createFocusTrap()
+const isTop = useDialogFocus(() => props.open, panel, () => emit('close'))
 const titleId = `mt-${Math.random().toString(36).slice(2, 8)}`
 
-function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape' && trap.isTop()) {
-    event.stopImmediatePropagation()
-    emit('close')
-  }
-}
-
-watch(() => props.open, async (open) => {
-  if (open) {
-    document.addEventListener('keydown', onKey)
-    await nextTick()
-    if (!props.open) return
-    trap.activate(panel.value)
-  } else {
-    document.removeEventListener('keydown', onKey)
-    trap.deactivate()
-  }
-}, { immediate: true })
-
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKey)
-  trap.deactivate()
-})
-
 function onOverlay(event: MouseEvent) {
-  if (props.closeOnOverlay && event.target === event.currentTarget) emit('close')
+  if (isTop() && props.closeOnOverlay && event.target === event.currentTarget) emit('close')
 }
 </script>
 
@@ -57,6 +33,7 @@ function onOverlay(event: MouseEvent) {
           ref="panel"
           class="modal"
           role="dialog"
+          tabindex="-1"
           aria-modal="true"
           :aria-labelledby="title ? titleId : undefined"
           :style="{ maxWidth: `${width}px` }"

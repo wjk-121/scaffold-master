@@ -1,14 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import Avatar from '@/components/ui/Avatar.vue'
 import { systemApi, type UserRow } from '@/api'
 import { pathOf } from '@/composables/auth'
-import { availablePages as pages, favorites } from '@/composables/favorites'
+import { availablePages as pages, favorites, useRecentPages } from '@/composables/favorites'
 import { appearance } from '@/composables/appearance'
 import { overlayEnter, overlayLeave, revealCascade, slideThumb, typeOut } from '@/composables/motion'
-import { createFocusTrap } from '@/composables/focus'
+import { composingKey, useDialogFocus } from '@/composables/focus'
 import { ask, presetQuestions, type AnswerCard, type AnswerChip } from '@/composables/ask'
 import { hasPermission } from '@/directives/permission'
 
@@ -31,21 +31,12 @@ const input = ref<HTMLInputElement | null>(null)
 const keyword = ref('')
 const active = ref(0)
 const users = ref<UserRow[]>([])
-const trap = createFocusTrap()
+const isTop = useDialogFocus(() => props.open, panel, () => emit('close'))
 
 interface Entry { key: string; group: string; label: string; sub?: string; icon?: string; avatar?: string; run: () => void }
 
 /* ── 最近访问：本机记录最近 5 个页面 ── */
-const RECENT_KEY = 'scaffold.recent'
-const recent = ref<string[]>(readRecent())
-function readRecent(): string[] {
-  try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]') as string[] } catch { return [] }
-}
-watch(() => route.path, (path) => {
-  if (!route.meta.title || route.name === 'not-found') return
-  recent.value = [path, ...recent.value.filter(p => p !== path)].slice(0, 5)
-  try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value)) } catch { /* 忽略 */ }
-}, { immediate: true })
+const recent = useRecentPages(() => route.path)
 
 const match = (text: string, key: string) => text.toLowerCase().includes(key)
 
@@ -104,22 +95,41 @@ const askedText = ref('')
 const askResults = ref<HTMLElement | null>(null)
 let cancelTyping: () => void = () => {}
 
+// 输入变化、退出和重新打开都会使上一次答案失效，避免慢请求把另一道题的答案挤掉。
+let questionVersion = 0
+function resetAnswer() {
+  questionVersion++
+  askLoading.value = false
+  askCards.value = null
+  askedText.value = ''
+}
+watch(keyword, resetAnswer, { flush: 'sync' })
+
 async function runAsk(text: string) {
   const q = text.trim()
-  if (!q || askLoading.value) return
+  if (!q || askLoading.value || !props.open) return
+  const version = ++questionVersion
   askLoading.value = true
   askedText.value = q
   try {
-    askCards.value = await ask(q)
+    const cards = await ask(q)
+    if (version !== questionVersion || !props.open) return
+    askCards.value = cards
     await nextTick()
-    revealCascade(askResults.value, '.ask-card', 0.09)
+    if (version === questionVersion) revealCascade(askResults.value, '.ask-card', 0.09)
+  } catch {
+    // 只让当前问题提示失败。保留原输入，回车即可重试。
+    if (version === questionVersion && props.open) {
+      askCards.value = [{ tone: 'warn', title: '暂时无法读取结果', text: '请检查连接后，在输入框按回车重试。' }]
+    }
   } finally {
-    askLoading.value = false
+    if (version === questionVersion) askLoading.value = false
   }
 }
 
 function typeAsk(question: string) {
   cancelTyping()
+  input.value?.focus()
   cancelTyping = typeOut(`?${question}`, (v) => { keyword.value = v }, () => runAsk(question))
 }
 
@@ -130,22 +140,22 @@ function openAnswerChip(chip: AnswerChip) {
 }
 
 /* ── 用户搜索：有用户列表权限时防抖查询 ── */
-let timer = 0
-let requestId = 0
-watch(keyword, (value) => {
+// 关键词一变就丢弃旧结果，不等新请求发出。问答、空输入和已关闭的面板都不查询用户。
+watch([keyword, () => props.open], ([value, open], _, cleanup) => {
   active.value = 0
-  window.clearTimeout(timer)
+  users.value = []
   const key = value.trim()
-  if (!key || !hasPermission('system:user:list') || !pathOf('system/user/index')) { users.value = []; return }
-  timer = window.setTimeout(async () => {
-    const current = ++requestId
+  if (!open || !key || askMode.value || !hasPermission('system:user:list') || !pathOf('system/user/index')) return
+  let current = true
+  const timer = window.setTimeout(async () => {
     try {
       const page = await systemApi.users.list({ keyword: key, pageNum: 1, pageSize: 5 })
-      if (current === requestId) users.value = page.rows
+      if (current && props.open && keyword.value === value && hasPermission('system:user:list')) users.value = page.rows
     } catch {
-      if (current === requestId) users.value = []
+      if (current) users.value = []
     }
   }, 220)
+  cleanup(() => { current = false; window.clearTimeout(timer) })
 })
 
 function go(path: string, query?: Record<string, string>) {
@@ -166,27 +176,30 @@ function syncThumb(instant = false) {
   })
 }
 watch(active, () => syncThumb())
-watch(entries, () => syncThumb(true))
-
-watch(() => props.open, async (open) => {
-  if (open) {
-    keyword.value = ''
-    active.value = 0
-    users.value = []
-    askCards.value = null
-    askedText.value = ''
-    cancelTyping()
-    await nextTick()
-    trap.activate(panel.value)
-    input.value?.focus()
-    syncThumb(true)
-  } else {
-    trap.deactivate()
-  }
+// 新关键词从首项开始。异步插入用户结果时保留键盘正在选的动作，避免回车突然打开同一位置的新结果。
+let previousKeyword = ''
+watch(entries, (list, previous) => {
+  const key = previousKeyword === keyword.value ? previous[active.value]?.key : undefined
+  previousKeyword = keyword.value
+  const index = list.findIndex(item => item.key === key)
+  active.value = Math.max(index, 0)
+  syncThumb(true)
 })
 
+watch(() => props.open, open => {
+  cancelTyping()
+  resetAnswer()
+  if (!open) return
+  keyword.value = ''
+  active.value = 0
+  users.value = []
+  syncThumb(true)
+}, { immediate: true })
+onBeforeUnmount(() => { cancelTyping(); resetAnswer() })
+
 function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape') { emit('close'); return }
+  // 预设问题、答案按钮自行处理回车，搜索输入框只在选字结束后响应快捷操作。
+  if (!isTop() || event.target !== input.value || composingKey(event) || event.defaultPrevented) return
   if (askMode.value) {
     if (event.key === 'Enter') { event.preventDefault(); runAsk(askQuestion.value) }
     return
@@ -203,17 +216,19 @@ function onKey(event: KeyboardEvent) {
   <Teleport to="body">
     <Transition :css="false" @enter="(el, done) => overlayEnter(el, done, 'modal')" @leave="(el, done) => overlayLeave(el, done, 'modal')">
       <div v-if="open" class="overlay cmd-overlay" @mousedown.self="emit('close')">
-        <div ref="panel" class="modal cmd-panel m-float" role="dialog" aria-modal="true" aria-label="命令面板" @keydown="onKey">
+        <div ref="panel" class="modal cmd-panel m-float" role="dialog" aria-modal="true" aria-label="命令面板" tabindex="-1" @keydown="onKey">
           <div class="cmd-input">
             <Icon name="search" :size="18" />
             <input
               ref="input"
+              aria-label="搜索页面、用户或动作，输入问号进入问答"
+              @input="cancelTyping()"
               v-model="keyword"
               placeholder="搜索页面、用户或动作"
               role="combobox"
               aria-expanded="true"
               aria-controls="cmd-results"
-              :aria-activedescendant="entries.length ? `cmd-${active}` : undefined"
+              :aria-activedescendant="!askMode && entries.length ? `cmd-${active}` : undefined"
             />
             <span class="kbd">Esc</span>
           </div>

@@ -7,7 +7,7 @@
 | 端 | 路径 | 技术栈 | 本地入口 | 来源 |
 | --- | --- | --- | --- | --- |
 | 后端 | `scaffold-system` | Java 17+、Spring Boot 3.5、MyBatis、MySQL、Redis、JWT | `8080`，接口前缀 `/api` | 已确认 |
-| 管理后台 | `scaffold-vue` | Vue 3、TypeScript、Vite、Vue Router、GSAP，自有组件 | `5173`，开发代理 `/api` | 已确认 |
+| 管理后台 | `scaffold-vue` | Vue 3、TypeScript、Vite、Vue Router、GSAP、Floating UI，自有组件 | `5173`，开发代理 `/api` | 已确认 |
 
 - Maven 模块：`scaffold-common`、`scaffold-framework`、`scaffold-system`、`scaffold-generator`、`scaffold-admin`。
 - 包名前缀：`com.scaffold`；启动类：`scaffold-system/scaffold-admin/src/main/java/com/scaffold/admin/ScaffoldAdminApplication.java`。
@@ -76,6 +76,12 @@
 | 样式 | `styles/tokens.css`、`base.css`、`materials.css`、`components.css`、`instruments.css`、`layout.css`、`pages.css` | 顺序加载的七层样式 |
 
 ## 四、场景剧本
+
+**品牌文案**　`src/data/index.ts` 的 `APP` → `vite.config.ts` 填充初始 HTML 标题 → `router/index.ts` 补充当前页面名。登录展示区与侧栏分别读取 `Login.vue` 和 `Sidebar.vue` 中使用的同一份配置。
+
+**键盘与浮层**　`Modal.vue`、`Drawer.vue`、`CommandPalette.vue` → `composables/focus.ts` 管理焦点、层级和关闭顺序。`Select.vue` 和 `Topbar.vue` → `composables/anchoredMenu.ts` → `@floating-ui/dom` 处理定位和监听释放。菜单按键由各控件处理，动画沿用 `motion.ts`。
+
+**命令搜索**　`AppShell.vue` 快捷键或顶栏 → `CommandPalette.vue` → `favorites.ts` 的可见菜单、收藏及最近访问。最近访问用 `scaffold.recent.<账号编号>`，只保存路径。用户查询复用 `systemApi.users.list`，问答调用 `ask.ts`。切换关键词、关闭和卸载时让旧结果失效。
 
 **交互题**　`Login.vue` → `composables/access.ts` → `HumanChallenge.vue` → `authApi.challenge` → `AuthController` → `CaptchaService` 与 `PictureChallenge`。题面字段包括 `id` 题号、`mode` 题型、`prompt` 提示、`image` 图片与 `piece` 拼图片。题目在 Redis 保留 120 秒且核对一次。通过结果与 `username` 登录标识、`purpose` 操作用途绑定，90 秒内只用一次，分别由密码登录或 Bark 发码入口消费。字符码仍走原接口。
 

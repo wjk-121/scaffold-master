@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import IconButton from './IconButton.vue'
 import { originAtPointer, overlayEnter, overlayLeave } from '@/composables/motion'
-import { createFocusTrap } from '@/composables/focus'
+import { useDialogFocus } from '@/composables/focus'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -17,38 +17,18 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const panel = ref<HTMLElement | null>(null)
-const trap = createFocusTrap()
+const isTop = useDialogFocus(() => props.open, panel, () => emit('close'))
 const titleId = `dt-${Math.random().toString(36).slice(2, 8)}`
 // 打开瞬间记录来处；关闭时若该元素仍在页面中就收回原处
 let origin: Element | null = null
 
-function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape' && trap.isTop()) {
-    event.stopImmediatePropagation()
-    emit('close')
-  }
-}
-
-watch(() => props.open, async (open) => {
-  if (open) {
-    origin = props.originFrom ? originAtPointer(props.originFrom) : null
-    document.addEventListener('keydown', onKey)
-    await nextTick()
-    if (!props.open) return
-    trap.activate(panel.value)
-  } else {
-    document.removeEventListener('keydown', onKey)
-    trap.deactivate()
-  }
+// 动画沿用原先的触发位置。键盘与焦点交给公共浮层处理。
+watch(() => props.open, open => {
+  if (open) origin = props.originFrom ? originAtPointer(props.originFrom) : null
 }, { immediate: true })
 
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKey)
-  trap.deactivate()
-})
-
 function onOverlay(event: MouseEvent) {
-  if (event.target === event.currentTarget) emit('close')
+  if (isTop() && event.target === event.currentTarget) emit('close')
 }
 </script>
 
@@ -60,6 +40,7 @@ function onOverlay(event: MouseEvent) {
           ref="panel"
           class="drawer"
           role="dialog"
+          tabindex="-1"
           aria-modal="true"
           :aria-labelledby="title ? titleId : undefined"
           :style="{ width: `${width}px` }"

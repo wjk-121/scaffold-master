@@ -234,8 +234,15 @@
 
 .menu-pop {
   position: fixed;
+  /* 与下拉框保持相同的初始测量位置，展开后由公共定位逻辑跟随头像。 */
+  top: 0;
+  left: 0;
   z-index: 120;
-  min-width: 220px;
+  /* 菜单高度随可见空间调整。横屏或大字体时只滚动菜单本身，长账号可换行。 */
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
   padding: 6px;
   border-radius: var(--r-md);
 }

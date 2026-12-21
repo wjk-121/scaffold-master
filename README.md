@@ -14,7 +14,7 @@
 | 目录 | 用途 | 技术栈 |
 | --- | --- | --- |
 | `scaffold-system` | 后端 Maven 多模块工程 | Java 17+、Spring Boot 3.5、MyBatis、MySQL、Redis、JWT |
-| `scaffold-vue` | 管理后台 | Vue 3、TypeScript、Vite 6、Vue Router 4、GSAP 3，自有组件库 |
+| `scaffold-vue` | 管理后台 | Vue 3、TypeScript、Vite 6、Vue Router 4、GSAP 3、Floating UI，自有组件库 |
 | `scaffold-system/sql` | 首次初始化脚本 | `V1__init_schema.sql` 建表，`V2__seed_data.sql` 初始化角色与菜单，`V3__access.sql` 登记数据库与推送配置，`V4__auth_factor.sql` 保存验证器绑定 |
 | `docs` | 当前架构说明 | 后端架构、前后端接口约定和前端组件架构 |
 
@@ -98,6 +98,14 @@ Bark 是可选项。在服务端设置独立的环境变量 `BARK_MASTER_KEY`（
 设备页按每次登录显示平台、浏览器和登录时间。可以退出自己的其他登录，对方下一次访问接口时需要重新登录。升级前的其他登录不会自动出现在新列表中，原有登录仍可正常退出或到期。Bark 推送绑定保留原本机和密码核验流程。
 
 通知偏好控制自动弹窗、横幅、文字滚动和未读角标，不改变阅读记录。头像和偏好按账号保存在 Redis，清空 Redis 后恢复默认。收藏只保存在当前浏览器，按账号区分，菜单搜索只展示仍有权限访问的页面。使用本批功能需要同时更新前后端，无需改表。
+
+## 换项目时调整品牌和交互
+
+前端品牌统一在 [data/index.ts](scaffold-vue/src/data/index.ts) 维护。修改 `name`（系统全名）会同步到初始标签页标题、路由标题、登录页和版权。侧栏使用 `shortName`（简称）和 `subtitle`（副标题）。`version` 为显示版本，`login` 维护登录展示区的小标题、逐行主标题、简介及能力卡片。这里只放公开文案，后端验证器签发方等配置独立维护。
+
+后台按 Ctrl + K（Mac 用 ⌘ + K）打开命令面板，输入问号进入问答。收藏和最近访问在本机按账号分别保存，展示前按当前可见菜单过滤。原有全浏览器共用的最近访问记录没有账号信息，保留原值并从新记录开始显示。
+
+复用组件、接入下拉菜单和浮层时，见[前端说明](scaffold-vue/README.md)。拉取新版本后在前端目录按锁文件安装依赖，已有开发服务需在更新依赖后重新加载。
 
 ## 新业务模块
 

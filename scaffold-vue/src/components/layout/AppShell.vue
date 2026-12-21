@@ -15,6 +15,8 @@ import NoticeCenter from '@/components/business/NoticeCenter.vue'
 import { appearance } from '@/composables/appearance'
 import { pageEnter, pageLeave, playShellEntrance } from '@/composables/motion'
 import { confirm } from '@/composables/confirm'
+import { composingKey } from '@/composables/focus'
+import { dismissAnchoredMenu } from '@/composables/anchoredMenu'
 
 const route = useRoute()
 const router = useRouter()
@@ -76,8 +78,12 @@ function onCommandAction(name: 'profile' | 'appearance' | 'password' | 'logout')
 }
 
 function onGlobalKey(event: KeyboardEvent) {
+  // 沿用 Ctrl / ⌘ + K。输入法选字和其他组合键各自处理，长按一次只切换一次。
+  if (event.defaultPrevented || composingKey(event) || event.altKey || event.shiftKey) return
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
+    if (event.repeat) return
+    dismissAnchoredMenu()
     commandOpen.value = !commandOpen.value
   }
 }

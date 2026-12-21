@@ -1,6 +1,13 @@
 # 通用后台管理前端
 
-Vue 3 + TypeScript + Vite + Vue Router + GSAP 的后台开发底座，使用珍珠玻璃主题和自有组件库；已接入真实 Spring Boot 后端。
+Vue 3 + TypeScript + Vite + Vue Router + GSAP 的后台开发底座，使用珍珠玻璃主题和自有组件库，已接入真实 Spring Boot 后端。下拉和头像菜单使用 [Floating UI DOM](https://floating-ui.com/docs/autoUpdate) 跟随按钮位置。
+
+## 复用公共交互
+
+- 新页面先找本项目的控件和工具。遇到通用难题时优先评估成熟开源库，关注维护、许可证、兼容性、已知问题和额外依赖。第三方能力封装在公共组件或工具里，页面只传业务参数。
+- 表单优先用 `FormDialog`。其他对话框用 `Modal` 或 `Drawer`，传入 `open` 控制显示，监听 `close` 决定是否允许关闭。危险操作走 `confirm`，不在页面额外监听全局 Esc。
+- 普通选择用 `Select`，长列表开启 `filterable`（可搜索），停用项传 `disabled`。独立菜单如需跟随按钮，用 `useAnchoredMenu` 传入展开状态、触发按钮、菜单元素和最小宽度。菜单挂到 body，使用固定定位，内容区允许滚动。保留 GSAP 对变换属性的控制。
+- 复用命令搜索时，在 `favorites.ts` 的 `availablePages` 获取授权菜单。最近访问沿用五条路径的上限，面板跳过当前页面，最多展示另外四条。切换账号重新读取，禁用本机存储时仍能在当前页面使用。
 
 ## 开发
 

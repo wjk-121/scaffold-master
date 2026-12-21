@@ -1,3 +1,5 @@
+import { composingKey } from './focus'
+
 // 同一时间只看一处提示或图表读数。只在有内容时监听外部事件，表格有多少行都一样。
 let current: { anchor: HTMLElement; close: () => void } | undefined
 
@@ -15,7 +17,7 @@ export function inspect(anchor: HTMLElement, onClose: () => void, panel?: () => 
 
   // 在弹窗自己的按键处理之前收起说明，第二次 Esc 才交给弹窗。
   window.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return
+    if (event.key !== 'Escape' || composingKey(event) || event.repeat) return
     event.preventDefault()
     event.stopPropagation()
     close()

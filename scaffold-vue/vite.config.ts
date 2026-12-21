@@ -1,11 +1,22 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
+import { APP } from './src/data/index'
 
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET || 'http://localhost:8080'
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), {
+    // 浏览器拿到 HTML 时就显示本项目的名字。按纯文字写入，品牌含 & 或尖括号也不会被当作标签。
+    name: 'app-title',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        const title = APP.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        return html.replace('<!--app-name-->', () => title)
+      },
+    },
+  }],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

@@ -68,7 +68,8 @@
   letter-spacing: -.04em;
   color: #fff;
 }
-.login-title .hero-line { white-space: nowrap; }
+/* 每条标题单独起行。品牌名称较长时允许自然折行，以免盖住右侧时钟。 */
+.login-title .hero-line { overflow-wrap: anywhere; text-wrap: balance; }
 .login-lead { display: block; max-width: 460px; font-size: 14.5px; line-height: 1.75; color: rgba(255, 255, 255, .62); text-wrap: pretty; }
 
 .login-dial { position: relative; width: clamp(200px, 21vw, 300px); aspect-ratio: 1; flex: none; }

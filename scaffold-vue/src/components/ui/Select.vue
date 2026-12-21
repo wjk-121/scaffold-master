@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { overlayEnter, overlayLeave } from '@/composables/motion'
-import { floatingLayerFor } from '@/composables/focus'
+import { composingKey } from '@/composables/focus'
+import { useAnchoredMenu } from '@/composables/anchoredMenu'
 
 export interface SelectOption {
   label: string
@@ -36,7 +37,7 @@ const searchInput = ref<HTMLInputElement | null>(null)
 const open = ref(false)
 const keyword = ref('')
 const activeIndex = ref(-1)
-const pos = ref({ top: 0, left: 0, width: 0 })
+useAnchoredMenu(open, trigger, menu, { minWidth: 160, maxHeight: 300 })
 const listId = `sel-${Math.random().toString(36).slice(2, 8)}`
 
 const normalized = computed<SelectOption[]>(() => props.options.map(o =>
@@ -47,39 +48,28 @@ const visible = computed(() => {
   return key ? normalized.value.filter(o => o.label.toLowerCase().includes(key)) : normalized.value
 })
 
-function place() {
-  const rect = trigger.value?.getBoundingClientRect()
-  if (!rect) return
-  const menuHeight = menu.value?.offsetHeight ?? 260
-  const below = window.innerHeight - rect.bottom
-  const top = below < menuHeight + 12 && rect.top > menuHeight + 12 ? rect.top - menuHeight - 6 : rect.bottom + 6
-  const width = Math.max(rect.width, 160)
-  const left = Math.min(rect.left, window.innerWidth - width - 8)
-  pos.value = { top, left, width }
+// 选项变化、重新搜索、第一次展开都先找可用项。禁用项保留可见，不能被回车选中。
+const activeId = computed(() => open.value && activeIndex.value >= 0 ? listId + '-' + activeIndex.value : undefined)
+function resetActive() {
+  const list = visible.value
+  const selected = keyword.value ? -1 : list.findIndex(o => o.value === props.modelValue && !o.disabled)
+  activeIndex.value = selected >= 0 ? selected : list.findIndex(o => !o.disabled)
+  scrollActiveIntoView()
 }
 
 async function show() {
   if (props.disabled || open.value) return
   keyword.value = ''
   open.value = true
-  activeIndex.value = Math.max(0, visible.value.findIndex(o => o.value === props.modelValue))
-  place()
+  resetActive()
   await nextTick()
-  place()
-  if (props.filterable) searchInput.value?.focus()
-  scrollActiveIntoView()
-  document.addEventListener('pointerdown', onOutside, true)
-  window.addEventListener('scroll', place, true)
-  window.addEventListener('resize', place)
+  if (open.value && props.filterable) searchInput.value?.focus({ preventScroll: true })
 }
 
 function hide(refocus = false) {
   if (!open.value) return
   open.value = false
-  document.removeEventListener('pointerdown', onOutside, true)
-  window.removeEventListener('scroll', place, true)
-  window.removeEventListener('resize', place)
-  if (refocus) trigger.value?.focus()
+  if (refocus) trigger.value?.focus({ preventScroll: true })
 }
 
 function pick(option: SelectOption) {
@@ -88,22 +78,19 @@ function pick(option: SelectOption) {
   hide(true)
 }
 
-function onOutside(event: PointerEvent) {
-  const target = event.target as Node
-  if (trigger.value?.contains(target) || menu.value?.contains(target)) return
-  hide()
-}
-
-function move(step: number) {
+// 方向键循环跳过禁用项。所有条目都禁用时不显示虚假的高亮。
+function move(step: number, fromEdge = false) {
   const list = visible.value
-  if (!list.length) return
   let index = activeIndex.value
+  if (fromEdge || index < 0) index = step > 0 ? -1 : 0
   for (let i = 0; i < list.length; i += 1) {
     index = (index + step + list.length) % list.length
-    if (!list[index].disabled) break
+    if (list[index].disabled) continue
+    activeIndex.value = index
+    scrollActiveIntoView()
+    return
   }
-  activeIndex.value = index
-  scrollActiveIntoView()
+  activeIndex.value = -1
 }
 
 function scrollActiveIntoView() {
@@ -111,6 +98,7 @@ function scrollActiveIntoView() {
 }
 
 function onKey(event: KeyboardEvent) {
+  if (composingKey(event) || event.defaultPrevented) return
   if (!open.value) {
     if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(event.key)) {
       event.preventDefault()
@@ -120,16 +108,24 @@ function onKey(event: KeyboardEvent) {
   }
   if (event.key === 'ArrowDown') { event.preventDefault(); move(1) }
   else if (event.key === 'ArrowUp') { event.preventDefault(); move(-1) }
-  else if (event.key === 'Enter') {
+  // 搜索框里 Home 和 End 留给文字光标。普通下拉可以直接跳到首尾。
+  else if (!props.filterable && ['Home', 'End'].includes(event.key)) {
+    event.preventDefault()
+    move(event.key === 'Home' ? 1 : -1, true)
+  } else if (event.key === 'Enter') {
     event.preventDefault()
     const option = visible.value[activeIndex.value]
     if (option) pick(option)
-  } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); hide(true) }
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) hide(true)
+  }
   else if (event.key === 'Tab') hide(true)
 }
 
-watch(keyword, () => { activeIndex.value = visible.value.length ? 0 : -1 })
-onBeforeUnmount(() => hide())
+watch(visible, () => { if (open.value) resetActive() })
+watch(() => props.disabled, disabled => { if (disabled) hide() })
 </script>
 
 <template>
@@ -141,7 +137,8 @@ onBeforeUnmount(() => hide())
     role="combobox"
     aria-haspopup="listbox"
     :aria-expanded="open"
-    :aria-controls="listId"
+    :aria-controls="open ? listId : undefined"
+    :aria-activedescendant="activeId"
     @click="open ? hide() : show()"
     @keydown="onKey"
   >
@@ -162,25 +159,26 @@ onBeforeUnmount(() => hide())
         v-if="open"
         ref="menu"
         class="select-menu m-float"
-        :style="{ top: `${pos.top}px`, left: `${pos.left}px`, width: `${pos.width}px`, zIndex: floatingLayerFor(trigger) }"
         @keydown="onKey"
       >
         <div v-if="filterable" class="select-search">
           <span class="input-shell">
             <Icon name="search" :size="14" />
-            <input ref="searchInput" v-model="keyword" placeholder="搜索" aria-label="搜索选项" />
+            <input ref="searchInput" v-model="keyword" placeholder="搜索" aria-label="搜索选项"
+              role="combobox" aria-expanded="true" :aria-controls="listId" :aria-activedescendant="activeId" />
           </span>
         </div>
         <div :id="listId" class="select-options" role="listbox">
           <div
             v-for="(o, i) in visible"
             :key="String(o.value)"
+            :id="listId + '-' + i"
             role="option"
             :aria-selected="o.value === modelValue"
             :aria-disabled="o.disabled || undefined"
             :class="['select-option', i === activeIndex && 'is-active', o.value === modelValue && 'is-selected', o.disabled && 'is-disabled']"
             :style="o.depth ? { paddingLeft: `${10 + o.depth * 16}px` } : undefined"
-            @pointerenter="activeIndex = i"
+            @pointerenter="!o.disabled && (activeIndex = i)"
             @click="pick(o)"
           >
             <Icon v-if="o.icon" :name="o.icon" :size="15" style="color: var(--ink-soft)" />

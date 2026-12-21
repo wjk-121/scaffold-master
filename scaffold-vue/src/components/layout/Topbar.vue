@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { composingKey } from '@/composables/focus'
+import { useAnchoredMenu } from '@/composables/anchoredMenu'
 import { useRoute } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import IconButton from '@/components/ui/IconButton.vue'
@@ -23,45 +25,47 @@ const route = useRoute()
 const chip = ref<HTMLElement | null>(null)
 const pop = ref<HTMLElement | null>(null)
 const menuOpen = ref(false)
-const pos = ref({ top: 0, right: 0 })
+useAnchoredMenu(menuOpen, chip, pop, { minWidth: 220, align: 'end' })
 
 const group = computed(() => route.meta.group as string | undefined)
 const title = computed(() => route.meta.title as string | undefined)
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
-async function openMenu() {
-  const rect = chip.value?.getBoundingClientRect()
-  if (!rect) return
-  pos.value = { top: rect.bottom + 8, right: window.innerWidth - rect.right }
+// 顶栏与菜单相距较远，打开时主动把焦点交给菜单。向上键从最后一项开始。
+function menuItems() {
+  return Array.from(pop.value?.querySelectorAll<HTMLElement>('.menu-item:not(:disabled)') ?? [])
+}
+async function openMenu(last = false) {
+  if (menuOpen.value) return
   menuOpen.value = true
   await nextTick()
-  pop.value?.querySelector<HTMLElement>('.menu-item')?.focus()
-  document.addEventListener('pointerdown', onOutside, true)
-  document.addEventListener('keydown', onKey)
+  if (!menuOpen.value) return
+  const items = menuItems()
+  items[last ? items.length - 1 : 0]?.focus({ preventScroll: true })
 }
 
-function closeMenu(refocus = false) {
+function closeMenu() {
   menuOpen.value = false
-  document.removeEventListener('pointerdown', onOutside, true)
-  document.removeEventListener('keydown', onKey)
-  if (refocus) chip.value?.focus()
+  chip.value?.focus({ preventScroll: true })
 }
 
-function onOutside(event: PointerEvent) {
-  const target = event.target as Node
-  if (chip.value?.contains(target) || pop.value?.contains(target)) return
-  closeMenu()
-}
-
+// 只在菜单内部处理方向键。Tab 先回到头像再按页面原有顺序前进，避免跳到页面末尾。
 function onKey(event: KeyboardEvent) {
-  if (event.key === 'Escape') closeMenu(true)
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  if (composingKey(event) || event.defaultPrevented) return
+  if (event.key === 'Tab') return closeMenu()
+  if (event.key === 'Escape') {
     event.preventDefault()
-    const items = Array.from(pop.value?.querySelectorAll<HTMLElement>('.menu-item') ?? [])
-    const index = items.indexOf(document.activeElement as HTMLElement)
-    const next = items[(index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]
-    next?.focus()
+    event.stopPropagation()
+    if (!event.repeat) closeMenu()
+    return
   }
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+  event.preventDefault()
+  const items = menuItems()
+  const index = items.indexOf(document.activeElement as HTMLElement)
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+    : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+  items[next]?.focus()
 }
 
 function pick(action: 'profile' | 'appearance' | 'password' | 'bark' | 'logout') {
@@ -73,7 +77,6 @@ function pick(action: 'profile' | 'appearance' | 'password' | 'bark' | 'logout')
   else emit('logout')
 }
 
-onBeforeUnmount(() => closeMenu())
 </script>
 
 <template>
@@ -102,6 +105,9 @@ onBeforeUnmount(() => closeMenu())
       class="user-chip"
       aria-haspopup="menu"
       :aria-expanded="menuOpen"
+      aria-label="账号菜单"
+      @keydown.down.prevent="openMenu()"
+      @keydown.up.prevent="openMenu(true)"
       @click="menuOpen ? closeMenu() : openMenu()"
     >
       <Avatar :name="nickname || currentUser?.nickname" :src="avatar" :size="32" />
@@ -114,7 +120,8 @@ onBeforeUnmount(() => closeMenu())
 
     <Teleport to="body">
       <Transition :css="false" @enter="(el, done) => overlayEnter(el, done, 'pop')" @leave="(el, done) => overlayLeave(el, done, 'pop')">
-        <div v-if="menuOpen" ref="pop" class="menu-pop m-float" role="menu" :style="{ top: `${pos.top}px`, right: `${pos.right}px` }">
+        <div v-if="menuOpen" ref="pop" class="menu-pop m-float" role="menu" aria-label="账号菜单"
+          @keydown="onKey">
           <div class="menu-head">
             <div style="font-weight: 680">{{ nickname || currentUser?.nickname }}</div>
             <div class="soft" style="font-size: 12px">@{{ currentUser?.username }}<template v-if="currentUser?.deptName"> · {{ currentUser.deptName }}</template></div>

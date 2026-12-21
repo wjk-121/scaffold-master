@@ -115,13 +115,6 @@ async function playSuccess() {
   })
 }
 
-const CAPABILITIES = [
-  { icon: 'role', title: '角色与按钮权限', desc: '菜单、按钮两级授权，前后端同一套权限码' },
-  { icon: 'layers', title: '数据权限', desc: '全部 / 本部门及下级 / 本部门 / 本人' },
-  { icon: 'log', title: '操作审计', desc: '登录日志与操作日志自动记录' },
-  { icon: 'code', title: '代码生成', desc: '导入数据表，生成业务模块开发骨架' },
-]
-
 // 确认登录成功后再播放对勾。动态菜单加载失败时恢复提交按钮。
 async function enterShell() {
   try {
@@ -215,12 +208,13 @@ onBeforeUnmount(() => {
 
       <div class="canvas-main">
         <div class="canvas-copy">
-          <span class="eyebrow hero-line">通用后台底座 · {{ APP.version }}</span>
+          <!-- 品牌文案开始。只渲染纯文字，换项目时统一在 data/index.ts 修改。 -->
+          <span class="eyebrow hero-line">{{ APP.login.label }} · {{ APP.version }}</span>
           <h1 class="login-title">
-            <span class="hero-line">统一的后台底座，</span>
-            <span class="hero-line">专注业务本身。</span>
+            <span v-for="(line, i) in APP.login.headline" :key="i" class="hero-line">{{ line }}</span>
           </h1>
-          <p class="login-lead hero-line">用户、角色、菜单、部门、字典与审计开箱即用，新业务模块只需关注字段与流程。</p>
+          <p class="login-lead hero-line">{{ APP.login.lead }}</p>
+          <!-- 品牌文案结束 -->
         </div>
 
         <!-- 实时时钟开始，秒针逐格点亮 -->
@@ -250,7 +244,7 @@ onBeforeUnmount(() => {
           <span v-if="!preview" class="tnum plate-sub">{{ health.latency === null ? '—' : `${health.latency} ms` }}</span>
         </div>
         <ul class="login-plate cap-list">
-          <li v-for="cap in CAPABILITIES" :key="cap.title" class="cap-item">
+          <li v-for="cap in APP.login.capabilities" :key="cap.title" class="cap-item">
             <span class="cap-ico"><Icon :name="cap.icon" :size="16" /></span>
             <span>
               <span class="cap-title">{{ cap.title }}</span>
