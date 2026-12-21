@@ -4,6 +4,7 @@ import { AVATAR_TINTS } from '@/data'
 
 const props = withDefaults(defineProps<{
   name?: string
+  src?: string
   size?: number
 }>(), {
   name: '',
@@ -27,5 +28,14 @@ const tint = computed(() => {
     class="avatar"
     :style="{ width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.36)}px`, background: tint }"
     aria-hidden="true"
-  >{{ text }}</span>
+  >
+    <!-- 只显示已处理的本人头像。其他页面未传图片时继续显示原来的姓名与配色。 -->
+    <img v-if="src" :src="src" alt="" class="avatar-picture" />
+    <template v-else>{{ text }}</template>
+  </span>
 </template>
+
+<style scoped>
+/* 和原文字头像共用圆形边界，替换图片时保持行高不变。 */
+.avatar-picture { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+</style>

@@ -7,8 +7,9 @@ import Avatar from '@/components/ui/Avatar.vue'
 import { currentUser } from '@/composables/auth'
 import { overlayEnter, overlayLeave } from '@/composables/motion'
 
-defineProps<{ unread: number }>()
+defineProps<{ unread: number; hideBadge?: boolean; avatar?: string; nickname?: string }>()
 const emit = defineEmits<{
+  (e: 'profile'): void
   (e: 'notices'): void
   (e: 'toggle-rail'): void
   (e: 'command'): void
@@ -63,9 +64,10 @@ function onKey(event: KeyboardEvent) {
   }
 }
 
-function pick(action: 'appearance' | 'password' | 'bark' | 'logout') {
+function pick(action: 'profile' | 'appearance' | 'password' | 'bark' | 'logout') {
   closeMenu()
-  if (action === 'appearance') emit('appearance')
+  if (action === 'profile') emit('profile')
+  else if (action === 'appearance') emit('appearance')
   else if (action === 'password') emit('password')
   else if (action === 'bark') emit('bark')
   else emit('logout')
@@ -90,7 +92,7 @@ onBeforeUnmount(() => closeMenu())
     <!-- 公告入口开始。读完后保留铃铛，便于回看已读内容。 -->
     <div class="notice-trigger">
       <IconButton name="bell" :label="'公告中心，' + unread + ' 条未读'" @click="emit('notices')" />
-      <span v-if="unread" aria-hidden="true">{{ unread > 99 ? '99+' : unread }}</span>
+      <span v-if="unread && !hideBadge" aria-hidden="true">{{ unread > 99 ? '99+' : unread }}</span>
     </div>
     <!-- 公告入口结束 -->
     <IconButton name="contrast" label="外观设置" @click="emit('appearance')" />
@@ -102,9 +104,9 @@ onBeforeUnmount(() => closeMenu())
       :aria-expanded="menuOpen"
       @click="menuOpen ? closeMenu() : openMenu()"
     >
-      <Avatar :name="currentUser?.nickname" :size="32" />
+      <Avatar :name="nickname || currentUser?.nickname" :src="avatar" :size="32" />
       <span class="user-meta">
-        <span class="user-name" style="display: block">{{ currentUser?.nickname }}</span>
+        <span class="user-name" style="display: block">{{ nickname || currentUser?.nickname }}</span>
         <span class="user-role" style="display: block">{{ currentUser?.deptName || currentUser?.username }}</span>
       </span>
       <Icon name="chevronDown" :size="14" style="color: var(--ink-soft)" />
@@ -114,9 +116,10 @@ onBeforeUnmount(() => closeMenu())
       <Transition :css="false" @enter="(el, done) => overlayEnter(el, done, 'pop')" @leave="(el, done) => overlayLeave(el, done, 'pop')">
         <div v-if="menuOpen" ref="pop" class="menu-pop m-float" role="menu" :style="{ top: `${pos.top}px`, right: `${pos.right}px` }">
           <div class="menu-head">
-            <div style="font-weight: 680">{{ currentUser?.nickname }}</div>
+            <div style="font-weight: 680">{{ nickname || currentUser?.nickname }}</div>
             <div class="soft" style="font-size: 12px">@{{ currentUser?.username }}<template v-if="currentUser?.deptName"> · {{ currentUser.deptName }}</template></div>
           </div>
+          <button type="button" class="menu-item" role="menuitem" @click="pick('profile')"><Icon name="user" :size="16" />个人中心</button>
           <button type="button" class="menu-item" role="menuitem" @click="pick('password')"><Icon name="key" :size="16" />修改密码</button>
           <!-- 个人设备设置开始 -->
           <button type="button" class="menu-item" role="menuitem" @click="pick('bark')"><Icon name="bell" :size="16" />Bark 推送</button>

@@ -13,6 +13,23 @@ import java.util.List;
 @Mapper
 public interface AuthMapper {
 
+    /** 本人资料只查展示需要的联系方式与时间，登录密码不进入资料对象。 */
+    record Contact(String phone, String email, String joined, String lastLogin) {}
+
+    @Select("""
+            SELECT phone, email, DATE_FORMAT(create_time, '%Y-%m-%d') AS joined,
+                   DATE_FORMAT(last_login_time, '%Y-%m-%d %H:%i:%s') AS lastLogin
+            FROM sys_user WHERE id = #{id} AND deleted = 0 AND status = 1
+            """)
+    Contact contact(@Param("id") Long id);
+
+    // 本人只能更新显示名称，不接受登录账号、角色或所属部门等额外字段。
+    @Update("""
+            UPDATE sys_user SET nickname = #{name}, update_by = #{operator}, update_time = NOW()
+            WHERE id = #{id} AND deleted = 0 AND status = 1
+            """)
+    int renameSelf(@Param("id") Long id, @Param("name") String name, @Param("operator") String operator);
+
     // 登录时允许手机号、邮箱或原有用户名。发现重名时不能随便选择第一条。
     @Select("""
             SELECT id, username, password, nickname, status FROM sys_user

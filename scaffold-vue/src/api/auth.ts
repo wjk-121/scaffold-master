@@ -30,6 +30,7 @@ export interface ChangePasswordRequest {
 }
 
 export interface CurrentUser {
+  userId?: number // /auth/me 的账号编号，id 保留兼容旧数据
   id?: number
   username: string
   nickname: string
@@ -56,8 +57,39 @@ export interface RoutesResponse {
   routes: RouteItem[]
 }
 
+// 这些设置只改变当前账号的公告呈现，不会改变已读记录或关闭登录安全提示。
+export interface NoticePreferences {
+  popup: boolean // 自动弹出
+  banners: boolean // 页面横幅
+  moving: boolean // 滚动动画
+  badge: boolean // 铃铛未读数
+}
+export interface PersonalProfile {
+  number: string // 账号的稳定编号
+  username: string
+  nickname: string
+  department?: string
+  contact?: { phone?: string; email?: string; joined?: string; lastLogin?: string }
+  avatar: string // 裁剪后的头像，空字符串使用姓名
+  preferences: NoticePreferences
+}
+export interface LoginDevice {
+  id: string // 一次登录的编号
+  label: string // 平台与浏览器
+  signedInAt: number // 登录时间，毫秒
+  current: boolean // 当前窗口所属登录
+}
+
 export function createAuthApi(client: HttpClient) {
   return {
+    profile: {
+      get: (signal: AbortSignal) => client.get<PersonalProfile>('/auth/profile', undefined, signal),
+      rename: (nickname: string) => client.put<void>('/auth/profile/name', { nickname }),
+      avatar: (data: string) => client.put<string>('/auth/profile/avatar', { data }),
+      preferences: (body: NoticePreferences) => client.put<void>('/auth/profile/preferences', body),
+      devices: (signal: AbortSignal) => client.get<LoginDevice[]>('/auth/profile/devices', undefined, signal),
+      signOut: (id: string) => client.delete<void>(`/auth/profile/devices/${encodeURIComponent(id)}`),
+    },
     setupState: () => client.get<SetupState>('/auth/setup'),
     initialize: (body: SetupRequest) => client.post<void>('/auth/setup', body),
     sendCode: (body: Omit<LoginRequest, 'password'>) => client.post<void>('/auth/bark/code', body),

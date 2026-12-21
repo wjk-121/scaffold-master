@@ -77,6 +77,12 @@
 
 ## 四、场景剧本
 
+**个人中心**　顶栏 `Topbar.vue` 或命令搜索 `CommandPalette.vue` → `AppShell.vue` → `PersonalCenter.vue` → `authApi.profile` → `ProfileController`。资料读取和显示名称修改由 `ProfileService` 根据当前登录人查 `AuthMapper`。只写本人 `nickname`（显示名称）及更新人、更新时间。账号编号取 `/auth/me` 的 `userId`，旧数据兼容 `id`，资料页用字符串 `number` 复制完整编号。
+
+**头像与偏好**　`AvatarEditor.vue` 本机裁图 → 服务端验证尺寸并重新编码 → `scaffold:profile:<账号编号>`（个人设置）→ 顶栏及 `Avatar.vue`。同一个 Redis 散列还存 `popup`（自动弹窗）、`banners`（横幅）、`moving`（滚动）、`badge`（未读角标）。`NoticeCenter.vue` 首次读取资料后再判断是否自动弹窗。收藏由 `composables/favorites.ts` 从本机读取，按当前授权菜单过滤。
+
+**登录设备**　密码和 Bark 登录共用 `AuthService.signIn` → `JwtService.issue` → `TokenStore.register`。查询和退出操作按当前登录身份限定范围。`id` 为一次登录的编号，`label` 为浏览器及平台，`signedInAt` 为登录毫秒时间，`current` 表示当前登录。退出其他登录后该登录的下一次请求失效，不影响当前登录或 Bark 设备。
+
 **公告发布与撤回**　参数配置 `Configs.vue` → 原有 `systemApi.configs` → 参数增改删接口。沿用 `system:config:add`（发布）、`system:config:edit`（修改）、`system:config:remove`（撤回）及操作日志。保留键名格式 `notice.public.<方式>.<13位时间编号>`，仅非内置且严格符合格式的行对全体登录账号公开。方式为 `static`（静态）、`scroll`（滚动）、`popup`（弹窗）。`config_name` 为标题，`config_value` 为正文，`update_time` 为更新时间。发布后展示方式固定，撤回会删除该行。
 
 **阅读公告**　`AppShell.vue` → `Topbar.vue` 铃铛与 `NoticeCenter.vue` → `NoticeBanner.vue`、公共抽屉与弹窗 → `portalApi.notices` → `NoticeController` → `NoticeService` → `NoticeMapper` 只读查询。登录后、打开中心、切回窗口及本机修改公告后刷新。接口只接受当前会话，不接收用户编号。响应字段为 `id`（公告编号）、`version`（版本）、`mode`（展示方式）、`title`（标题）、`body`（正文）、`updated`（更新时间）、`read`（本人是否已读）。
@@ -124,6 +130,8 @@
 | 功能 | 方法与路径 | Controller | 来源 |
 | --- | --- | --- | --- |
 | 健康检查 | `GET /health` | `HealthController` | 已确认 |
+| 本人资料、显示名称、头像和通知偏好 | `GET /auth/profile`、`PUT /auth/profile/name`、`PUT /auth/profile/avatar`、`PUT /auth/profile/preferences` | `ProfileController` | 仅本人，头像传空字符串移除 |
+| 本人登录设备和退出其他登录 | `GET /auth/profile/devices`、`DELETE /auth/profile/devices/{id}` | `ProfileController` | 不能退出当前登录 |
 | 登录账号公告与确认阅读 | `GET /notices`、`PUT /notices/{id}/read` | `NoticeController` | 所有登录账号，限本人阅读状态 |
 | 安装状态、首次创建 | `GET /auth/setup`、`POST /auth/setup` | `AccessController` | 仅本机可创建 |
 | 手机登录、推送设置 | `POST /auth/bark/code`、`POST /auth/bark/login`、`GET /auth/bark`、`PUT /auth/bark` | `AccessController` | 设置须登录，修改限本机 |
@@ -187,7 +195,7 @@
 
 ## 九、特殊机制备忘
 
-- Redis token key 前缀为 `auth:token:`；退出删除当前 token，每次登录的 JWT 带独立 ID。
+- 新登录按账号和独立登录编号保存在 Redis 的 `auth:login:` 下，`auth:devices:` 按到期时间索引本人的登录。升级前的 `auth:token:` 记录继续兼容到主动退出或过期，旧登录不补写设备历史。
 - JWT 签名密钥读取必填环境变量 `JWT_SECRET`，UTF-8 编码至少 32 字节且不能全为空白；缺失或长度不足时阻止启动。
 - 验证码保存在 Redis、验证时消费；接口仅返回图片与题目标识。
 - `session.ts` 统一管理 localStorage / sessionStorage；会话清理两处都清，外观设置独立保留。

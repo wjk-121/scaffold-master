@@ -21,6 +21,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class AuthService {
@@ -67,20 +68,44 @@ public class AuthService {
             authMapper.insertLoginLog(user.getUsername(), 0, "账号已停用");
             throw new BusinessException("账号已停用");
         }
-        String token = jwtService.generateToken(user.getId(), user.getUsername());
-        tokenStore.store(token, user.getUsername(), jwtService.expiresSeconds());
+        var issued = jwtService.issue(user.getId(), user.getUsername());
+        tokenStore.register(issued.identity(), jwtService.expiresSeconds());
         authMapper.insertLoginLog(user.getUsername(), 1, "登录成功");
         authMapper.updateLastLoginTime(user.getId());
-        return new LoginResponse(token, jwtService.expiresSeconds());
+        return new LoginResponse(issued.token(), jwtService.expiresSeconds());
     }
 
     public void logout() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if (authentication != null && authentication.getCredentials() instanceof String token) {
+            var identity = currentLogin();
+            if (identity != null && identity.loginId() != null) {
+                tokenStore.endLogin(identity.userId(), UUID.fromString(identity.loginId()));
+            }
             tokenStore.revoke(token);
             authMapper.insertLoginLog(String.valueOf(authentication.getPrincipal()), 1, "退出登录");
         }
         SecurityContextHolder.clearContext();
+    }
+
+    // 目标账号始终取当前会话，不能由前端指定。当前窗口继续走原来的退出登录流程。
+    private JwtService.Identity currentLogin() {
+        var login = SecurityContextHolder.getContext().getAuthentication();
+        if (login != null && login.getDetails() instanceof JwtService.Identity verified) return verified;
+        var identity = login != null && login.getCredentials() instanceof String token ? jwtService.parseIdentity(token) : null;
+        if (identity == null || identity.userId() == null) throw new BusinessException(401, "请重新登录");
+        return identity;
+    }
+
+    public List<TokenStore.Device> devices() {
+        var identity = currentLogin();
+        return tokenStore.devices(identity.userId(), identity.loginId());
+    }
+
+    public void signOutDevice(UUID id) {
+        var identity = currentLogin();
+        if (id.toString().equals(identity.loginId())) throw new BusinessException("请使用头像菜单退出当前登录");
+        tokenStore.endLogin(identity.userId(), id);
     }
 
     public CurrentUserResponse currentUser() {

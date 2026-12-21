@@ -4,7 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import Icon from '@/components/Icon.vue'
 import Avatar from '@/components/ui/Avatar.vue'
 import { systemApi, type UserRow } from '@/api'
-import { navGroups, pathOf } from '@/composables/auth'
+import { pathOf } from '@/composables/auth'
+import { availablePages as pages, favorites } from '@/composables/favorites'
 import { appearance } from '@/composables/appearance'
 import { overlayEnter, overlayLeave, revealCascade, slideThumb, typeOut } from '@/composables/motion'
 import { createFocusTrap } from '@/composables/focus'
@@ -18,7 +19,7 @@ import { hasPermission } from '@/directives/permission'
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{
   (e: 'close'): void
-  (e: 'action', name: 'appearance' | 'password' | 'logout'): void
+  (e: 'action', name: 'profile' | 'appearance' | 'password' | 'logout'): void
 }>()
 
 const router = useRouter()
@@ -46,13 +47,15 @@ watch(() => route.path, (path) => {
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(recent.value)) } catch { /* 忽略 */ }
 }, { immediate: true })
 
-const pages = computed(() => navGroups.value.flatMap(g => g.items.map(i => ({ ...i, group: g.single ? '' : g.label }))))
 const match = (text: string, key: string) => text.toLowerCase().includes(key)
 
 const entries = computed<Entry[]>(() => {
   const key = keyword.value.trim().toLowerCase()
   const out: Entry[] = []
   if (!key) {
+    // 收藏只引用当前可见的菜单，保留原来的最近访问、页面和快捷动作。
+    pages.value.filter(p => favorites.value.includes(p.path)).forEach(p =>
+      out.push({ key: 'f-' + p.key, group: '我的收藏', label: p.label, sub: p.group, icon: p.icon, run: () => go(p.path) }))
     recent.value
       .map(path => pages.value.find(p => p.path === path))
       .filter((p): p is NonNullable<typeof p> => Boolean(p) && p!.path !== route.path)
@@ -71,6 +74,7 @@ const entries = computed<Entry[]>(() => {
   }
   const dark = document.documentElement.dataset.theme === 'dark'
   const actions: Entry[] = [
+    { key: 'a-profile', group: '动作', label: '个人中心', sub: '头像、登录设备、通知偏好、收藏', icon: 'user', run: () => act('profile') },
     { key: 'a-theme', group: '动作', label: dark ? '切换到浅色外观' : '切换到深色外观', icon: dark ? 'sun' : 'moon', run: () => { appearance.theme = dark ? 'light' : 'dark'; emit('close') } },
     { key: 'a-appearance', group: '动作', label: '外观设置', sub: '主题、表格密度', icon: 'sliders', run: () => act('appearance') },
     { key: 'a-password', group: '动作', label: '修改密码', icon: 'key', run: () => act('password') },
@@ -148,7 +152,7 @@ function go(path: string, query?: Record<string, string>) {
   emit('close')
   router.push({ path, query })
 }
-function act(name: 'appearance' | 'password' | 'logout') {
+function act(name: 'profile' | 'appearance' | 'password' | 'logout') {
   emit('close')
   emit('action', name)
 }

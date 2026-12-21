@@ -8,7 +8,9 @@ import AppearanceDialog from './AppearanceDialog.vue'
 import BarkDialog from './BarkDialog.vue'
 import PasswordDialog from './PasswordDialog.vue'
 import { currentUser, logout, sessionVersion } from '@/composables/auth'
-import { portalApi } from '@/api'
+import { authApi, portalApi } from '@/api'
+import PersonalCenter from '@/components/business/PersonalCenter.vue'
+import { availablePages, favorites, toggleFavorite } from '@/composables/favorites'
 import NoticeCenter from '@/components/business/NoticeCenter.vue'
 import { appearance } from '@/composables/appearance'
 import { pageEnter, pageLeave, playShellEntrance } from '@/composables/motion'
@@ -26,6 +28,18 @@ const barkOpen = ref(false)
 const passwordOpen = ref(false)
 const scrolled = ref(false)
 const notices = ref<InstanceType<typeof NoticeCenter> | null>(null)
+const personal = ref<InstanceType<typeof PersonalCenter> | null>(null)
+const accountKey = computed(() => sessionVersion.value + ':' + (currentUser.value?.userId ?? currentUser.value?.id ?? currentUser.value?.username))
+
+// 个人中心只负责入口。原有改密、外观、Bark 和公告仍由同一组正式组件处理。
+function personalAction(action: 'bark' | 'notices' | 'appearance' | 'password') {
+  if (action === 'bark') barkOpen.value = true
+  else if (action === 'notices') notices.value?.open()
+  else onCommandAction(action)
+}
+function syncNickname(name: string) {
+  if (currentUser.value) currentUser.value.nickname = name
+}
 
 // 内容滚动后顶栏凝结：只切换一层静态玻璃的 opacity，不补间 backdrop-filter
 function onContentScroll() {
@@ -54,8 +68,9 @@ async function onLogout() {
   await task
 }
 
-function onCommandAction(name: 'appearance' | 'password' | 'logout') {
-  if (name === 'appearance') appearanceOpen.value = true
+function onCommandAction(name: 'profile' | 'appearance' | 'password' | 'logout') {
+  if (name === 'profile') personal.value?.open()
+  else if (name === 'appearance') appearanceOpen.value = true
   else if (name === 'password') passwordOpen.value = true
   else onLogout()
 }
@@ -88,7 +103,11 @@ onBeforeUnmount(() => {
       <div v-if="mobile && mobileOpen" class="rail-scrim" aria-hidden="true" @click="mobileOpen = false" />
       <div :class="['workspace', { 'is-scrolled': scrolled }]">
         <Topbar
+          :avatar="personal?.profile?.avatar"
+          :nickname="personal?.profile?.nickname"
           :unread="notices?.unread ?? 0"
+          :hide-badge="!personal?.ready || personal.profile?.preferences.badge === false"
+          @profile="personal?.open()"
           @notices="notices?.open()"
           @toggle-rail="toggleRail"
           @command="commandOpen = true"
@@ -99,7 +118,8 @@ onBeforeUnmount(() => {
         />
         <main ref="content" class="content" tabindex="-1" @scroll.passive="onContentScroll">
           <!-- 公告区开始。随账号重建，切换业务页面时保留同一份公告和暂停状态。 -->
-          <NoticeCenter v-if="currentUser" :key="sessionVersion + ':' + currentUser.id" ref="notices" :source="portalApi.notices" />
+          <NoticeCenter v-if="currentUser" :key="accountKey" ref="notices" :source="portalApi.notices"
+            :preparing="!personal?.ready" :preferences="personal?.profile?.preferences" />
           <!-- 公告区结束 -->
           <router-view v-slot="{ Component }">
             <Transition mode="out-in" :css="false" appear @leave="pageLeave" @after-leave="content?.scrollTo({ top: 0 }); scrolled = false" @enter="pageEnter">
@@ -110,6 +130,11 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <CommandPalette :open="commandOpen" @close="commandOpen = false" @action="onCommandAction" />
+    <!-- 个人中心开始。账号切换时销毁未提交的表单、头像和设备列表。 -->
+    <PersonalCenter v-if="currentUser" :key="accountKey" ref="personal" :source="authApi.profile"
+      :roles="currentUser.roles ?? []" :pages="availablePages" :favorites="favorites"
+      @rename="syncNickname" @favorite="toggleFavorite" @action="personalAction" />
+    <!-- 个人中心结束 -->
     <AppearanceDialog :open="appearanceOpen" @close="appearanceOpen = false" />
     <!-- 个人设备设置开始 -->
     <BarkDialog :open="barkOpen" @close="barkOpen = false" />

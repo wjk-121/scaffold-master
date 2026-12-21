@@ -33,18 +33,28 @@ public class JwtService {
     }
 
     public String generateToken(Long userId, String username) {
+        return issue(userId, username).token();
+    }
+
+    // 登录时把本次生成的编号一起交给服务端登记，不必再解析刚签发的凭证。
+    public record Issued(String token, Identity identity) {}
+
+    public Issued issue(Long userId, String username) {
         Instant now = Instant.now();
-        return Jwts.builder()
-                .id(UUID.randomUUID().toString())
+        String id = UUID.randomUUID().toString();
+        String token = Jwts.builder()
+                .id(id)
                 .subject(username)
                 .claim("userId", userId)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(expiresSeconds)))
                 .signWith(secretKey())
                 .compact();
+        return new Issued(token, new Identity(username, userId, id));
     }
 
-    public record Identity(String username, Long userId) {}
+    // 沿用签发时已有的随机登录编号。设备管理只用该编号区分不同登录，不返回登录凭证。
+    public record Identity(String username, Long userId, String loginId) {}
 
     public String parseUsername(String token) {
         Identity identity = parseIdentity(token);
@@ -59,7 +69,7 @@ public class JwtService {
                     .build()
                     .parseSignedClaims(token)
                     .getPayload();
-            return new Identity(claims.getSubject(), claims.get("userId", Long.class));
+            return new Identity(claims.getSubject(), claims.get("userId", Long.class), claims.getId());
         } catch (JwtException | IllegalArgumentException ex) {
             log.debug("JWT解析失败: {}", ex.getMessage());
             return null;

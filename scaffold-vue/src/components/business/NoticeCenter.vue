@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { Notice, NoticeSource } from '@/api'
+import type { Notice, NoticeSource, NoticePreferences } from '@/api'
 import { Button, Drawer, EmptyState, IconButton, Modal, Segmented, Tag, TaskStatus } from '@/components/ui'
 import { noticeModes, noticeRevision } from '@/composables/notice'
 import { useTask } from '@/composables/task'
 import { toastError } from '@/composables/toast'
 import NoticeBanner from './NoticeBanner.vue'
 
-const props = defineProps<{ source: NoticeSource }>()
+const props = defineProps<{ source: NoticeSource; preferences?: NoticePreferences; preparing?: boolean }>()
 const rows = ref<Notice[]>([])
 const task = useTask()
 const drawer = ref(false)
@@ -27,12 +27,22 @@ function modeLabel(item: Notice) {
 
 // 首次进入后台最多自动展示一条最新未读弹窗。切换菜单、刷新列表和稍后阅读都不连弹。
 let active = true
+// 资料与公告并行读取。自动提醒只在两者都就绪后判断一次，改偏好或重开列表不会补弹。
+const initialPending = ref(false)
+function showInitial() {
+  if (!initialPending.value || props.preparing) return
+  initialPending.value = false
+  if (props.preferences?.popup === false || drawer.value || detail.value || document.querySelector('[aria-modal="true"]')) return
+  detail.value = unread.value.find(item => item.mode === 'popup')
+}
+watch(() => props.preparing, showInitial)
 function load(initial = false) {
   if (saving.value || !active) return
   return task.run(({ signal }) => props.source.list(signal), result => {
     rows.value = result
-    if (initial && !drawer.value && !detail.value && !document.querySelector('[aria-modal="true"]')) {
-      detail.value = result.find(item => item.mode === 'popup' && !item.read)
+    if (initial) {
+      initialPending.value = true
+      showInitial()
     }
   }, () => {
     rows.value = []
@@ -41,6 +51,7 @@ function load(initial = false) {
 }
 
 function open() {
+  initialPending.value = false
   filter.value = 'all'
   drawer.value = true
   load()
@@ -89,9 +100,9 @@ defineExpose({ open, unread: computed(() => unread.value.length) })
 
 <template>
   <!-- 首页和业务页公用横幅开始。每种样式至多一行，没有未读时不占空间。 -->
-  <section v-if="statics.length || scrolling.length" class="notice-banners" aria-label="未读公告">
+  <section v-if="!preparing && preferences?.banners !== false && (statics.length || scrolling.length)" class="notice-banners" aria-label="未读公告">
     <NoticeBanner v-if="statics.length" :items="statics" :covered="drawer || !!detail" @show="detail = $event" />
-    <NoticeBanner v-if="scrolling.length" :items="scrolling" scrolling :covered="drawer || !!detail" @show="detail = $event" />
+    <NoticeBanner v-if="scrolling.length" :key="String(preferences?.moving)" :items="scrolling" :scrolling="preferences?.moving !== false" :covered="drawer || !!detail" @show="detail = $event" />
   </section>
   <!-- 公用横幅结束 -->
 

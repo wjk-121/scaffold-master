@@ -33,12 +33,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             String token = authorization.substring(7);
             JwtService.Identity identity = jwtService.parseIdentity(token);
             String username = identity == null ? null : identity.username();
-            boolean activeToken = username != null && tokenStore.usernameOf(token)
-                    .map(username::equals)
-                    .orElse(false);
+            boolean activeToken = username != null && tokenStore.active(identity, token);
             if (activeToken && accounts.isCurrentAccount(username, identity.userId()) && SecurityContextHolder.getContext().getAuthentication() == null) {
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(username, token, List.of());
+                // 本次请求已经通过签名、有效记录、账号归属三项检查，设备管理直接复用结果。
+                authentication.setDetails(identity);
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             }
         }
