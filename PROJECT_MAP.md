@@ -77,6 +77,12 @@
 
 ## 四、场景剧本
 
+**公告发布与撤回**　参数配置 `Configs.vue` → 原有 `systemApi.configs` → 参数增改删接口。沿用 `system:config:add`（发布）、`system:config:edit`（修改）、`system:config:remove`（撤回）及操作日志。保留键名格式 `notice.public.<方式>.<13位时间编号>`，仅非内置且严格符合格式的行对全体登录账号公开。方式为 `static`（静态）、`scroll`（滚动）、`popup`（弹窗）。`config_name` 为标题，`config_value` 为正文，`update_time` 为更新时间。发布后展示方式固定，撤回会删除该行。
+
+**阅读公告**　`AppShell.vue` → `Topbar.vue` 铃铛与 `NoticeCenter.vue` → `NoticeBanner.vue`、公共抽屉与弹窗 → `portalApi.notices` → `NoticeController` → `NoticeService` → `NoticeMapper` 只读查询。登录后、打开中心、切回窗口及本机修改公告后刷新。接口只接受当前会话，不接收用户编号。响应字段为 `id`（公告编号）、`version`（版本）、`mode`（展示方式）、`title`（标题）、`body`（正文）、`updated`（更新时间）、`read`（本人是否已读）。
+
+**确认阅读**　按登录账号编号使用 Redis 散列 `scaffold:notice:read:<账号编号>`，公告编号对应最近确认的内容版本。确认时只提交 `version`（用户看到的版本），服务端重查后才记录。撤回后不再查询该公告的阅读记录。读取端不定时轮询。已读跨设备共享，保留时间取决于 Redis 数据保留策略，清空 Redis 会丢失已读状态。
+
 **分级确认**　业务页调用 `composables/confirm.ts` 的 `confirm` → `components/ui/ConfirmHost.vue` → `Modal.vue`。原有 `danger`（危险操作标记）继续有效。`level` 指定确认等级，`targets` 固定影响对象，`phrase` 指定需要输入的核对文字。只有最终确认返回真值才执行原接口。路由切换和会话清理取消待确认操作。
 
 **修改核对**　`utils/review.ts` 的 `changesOf` 过滤未变字段并隐藏敏感值，`permissionChanges` 对比菜单授权。用户编辑、角色编辑、权限抽屉、权限矩阵、参数配置面板和表单在原保存逻辑之前核对变化。`reviewSelection` 核对用户批量操作对象，`removeReviewed` 统一岗位与两类日志的删除反馈。
@@ -118,6 +124,7 @@
 | 功能 | 方法与路径 | Controller | 来源 |
 | --- | --- | --- | --- |
 | 健康检查 | `GET /health` | `HealthController` | 已确认 |
+| 登录账号公告与确认阅读 | `GET /notices`、`PUT /notices/{id}/read` | `NoticeController` | 所有登录账号，限本人阅读状态 |
 | 安装状态、首次创建 | `GET /auth/setup`、`POST /auth/setup` | `AccessController` | 仅本机可创建 |
 | 手机登录、推送设置 | `POST /auth/bark/code`、`POST /auth/bark/login`、`GET /auth/bark`、`PUT /auth/bark` | `AccessController` | 设置须登录，修改限本机 |
 | 验证码 / 登录 / 退出 | `GET /auth/captcha`、`POST /auth/login`、`POST /auth/logout` | `AuthController` | 已确认 |

@@ -7,7 +7,9 @@ import CommandPalette from './CommandPalette.vue'
 import AppearanceDialog from './AppearanceDialog.vue'
 import BarkDialog from './BarkDialog.vue'
 import PasswordDialog from './PasswordDialog.vue'
-import { logout } from '@/composables/auth'
+import { currentUser, logout, sessionVersion } from '@/composables/auth'
+import { portalApi } from '@/api'
+import NoticeCenter from '@/components/business/NoticeCenter.vue'
 import { appearance } from '@/composables/appearance'
 import { pageEnter, pageLeave, playShellEntrance } from '@/composables/motion'
 import { confirm } from '@/composables/confirm'
@@ -23,6 +25,7 @@ const appearanceOpen = ref(false)
 const barkOpen = ref(false)
 const passwordOpen = ref(false)
 const scrolled = ref(false)
+const notices = ref<InstanceType<typeof NoticeCenter> | null>(null)
 
 // 内容滚动后顶栏凝结：只切换一层静态玻璃的 opacity，不补间 backdrop-filter
 function onContentScroll() {
@@ -85,6 +88,8 @@ onBeforeUnmount(() => {
       <div v-if="mobile && mobileOpen" class="rail-scrim" aria-hidden="true" @click="mobileOpen = false" />
       <div :class="['workspace', { 'is-scrolled': scrolled }]">
         <Topbar
+          :unread="notices?.unread ?? 0"
+          @notices="notices?.open()"
           @toggle-rail="toggleRail"
           @command="commandOpen = true"
           @appearance="appearanceOpen = true"
@@ -93,6 +98,9 @@ onBeforeUnmount(() => {
           @logout="onLogout"
         />
         <main ref="content" class="content" tabindex="-1" @scroll.passive="onContentScroll">
+          <!-- 公告区开始。随账号重建，切换业务页面时保留同一份公告和暂停状态。 -->
+          <NoticeCenter v-if="currentUser" :key="sessionVersion + ':' + currentUser.id" ref="notices" :source="portalApi.notices" />
+          <!-- 公告区结束 -->
           <router-view v-slot="{ Component }">
             <Transition mode="out-in" :css="false" appear @leave="pageLeave" @after-leave="content?.scrollTo({ top: 0 }); scrolled = false" @enter="pageEnter">
               <component :is="Component" :key="route.path" />

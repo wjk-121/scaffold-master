@@ -179,6 +179,16 @@
 }
 .workspace.is-scrolled .topbar::before { opacity: 1; }
 .topbar .spacer { flex: 1; }
+/* 角标叠在铃铛右上角，不挤占面包屑和原有搜索、外观、头像入口。 */
+.notice-trigger { position: relative; }
+.notice-trigger > span {
+  position: absolute; top: -2px; right: -3px; pointer-events: none;
+  padding: 0 4px; min-width: 16px; text-align: center; border-radius: 12px;
+  font-size: 10px; font-weight: 680; line-height: 16px; background: var(--blue); color: white;
+}
+@media (max-width: 380px) {
+  .topbar { padding-inline: 10px; gap: 5px; }
+}
 .crumbs { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft); min-width: 0; white-space: nowrap; }
 .crumbs .crumb-current { color: var(--ink); font-weight: 620; }
 .crumbs .crumb-sep { color: var(--ink-faint); }

@@ -7,6 +7,7 @@ import { Button, Field, IconButton, Segmented, SectionLabel, Switch, Tag, TextIn
 import { FormDialog, ListPage, PermissionButton } from '@/components/business'
 import { systemApi } from '@/api'
 import { useTask } from '@/composables/task'
+import { noticeMode, noticeModes, noticeRevision } from '@/composables/notice'
 import { useListPage } from '@/composables/list'
 import { confirm, confirmChanges } from '@/composables/confirm'
 import { pushToast, toastError, useUndo } from '@/composables/toast'
@@ -79,8 +80,10 @@ const groups = computed(() => {
   const map = new Map<string, SettingItem[]>()
   for (const row of all.value) {
     if (key && !`${row.name} ${row.key} ${row.remark ?? ''}`.toLowerCase().includes(key)) continue
-    const { group, title } = splitConfigName(row.name, row.key)
-    const item = { row, title, kind: inferConfigKind(row.key, row.value, row.remark), locked: row.builtin || !canEdit }
+    // 公告正文即使只有数字也按原文编辑，避免参数面板自动把它变成数字或开关。
+    const mode = noticeMode(row.key)
+    const { group, title } = mode ? { group: '全员公告', title: mode.label + ' · ' + row.name } : splitConfigName(row.name, row.key)
+    const item: SettingItem = { row, title, kind: mode ? { kind: 'text' } : inferConfigKind(row.key, row.value, row.remark), locked: row.builtin || !canEdit }
     map.set(group, [...(map.get(group) ?? []), item])
   }
   return [...map.entries()].map(([name, items], i) => ({ name, items, index: String(i + 1).padStart(2, '0') }))
@@ -136,7 +139,7 @@ async function commit() {
   const pending = changes.value
   if (!pending.length || committing.value) return
   if (!await confirmChanges('参数配置', pending.map(c => [
-    c.row.name, c.from, c.to, isSensitiveKey(c.row.key),
+    noticeMode(c.row.key) ? '全员公告 · ' + c.row.name : c.row.name, c.from, c.to, isSensitiveKey(c.row.key),
   ]))) return
   committing.value = true
   const done: number[] = []
@@ -155,6 +158,7 @@ async function commit() {
   failed.value = bad
   committing.value = false
   if (done.length) {
+    if (pending.some(c => done.includes(c.row.id) && noticeMode(c.row.key))) noticeRevision.value++
     pushToast(`已保存 ${done.length} 项参数`)
     nextTick(() => done.forEach(id => settlePop(document.querySelector(`[data-config="${id}"] .settings-control`))))
     list.load()
@@ -179,6 +183,12 @@ const emptyForm = (): ConfigForm => ({ name: '', key: '', value: '', builtin: fa
 const dialog = ref(false)
 const saving = ref(false)
 const form = reactive<ConfigForm>(emptyForm())
+// 展示方式写进新公告的专用键名。旧参数接口只允许更新内容，编辑时保留原来的展示方式。
+const publishing = ref(false)
+const mode = computed(() => noticeMode(form.key))
+function selectMode(value: string) {
+  form.key = 'notice.public.' + value + '.' + Date.now()
+}
 // 输入时按字段提示，保存时再完整检查。新建、编辑和重新打开共用同一套规则。
 const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form, () => ({
   name: [required('请输入参数名称'), title],
@@ -188,13 +198,21 @@ const { errors, reset: resetErrors, check: checkForm } = useFormValidation(form,
 }))
 
 function openCreate() {
+  publishing.value = false
   Object.assign(form, emptyForm(), { id: undefined })
   resetErrors()
   dialog.value = true
 }
 
+function openNotice() {
+  openCreate()
+  publishing.value = true
+  selectMode('static')
+}
+
 let original: ConfigRow | undefined
 function openEdit(row: ConfigRow) {
+  publishing.value = !!noticeMode(row.key) && !row.builtin
   original = { ...row }
   Object.assign(form, { id: row.id, name: row.name, key: row.key, value: row.value, builtin: row.builtin, remark: row.remark ?? '' })
   resetErrors()
@@ -208,18 +226,24 @@ async function submit() {
   try {
     if (form.id) {
       const previous = original
-      if (previous && !await confirmChanges(previous.name, [
+      if (previous && !await confirmChanges(publishing.value ? '全员公告 · ' + previous.name : previous.name, [
         ['参数名称', previous.name, payload.name], ['参数键名', previous.key, payload.key],
         ['参数值', previous.value, payload.value, [previous.key, payload.key].some(isSensitiveKey)],
         ['参数类型', previous.builtin ? '系统内置' : '自定义', payload.builtin ? '系统内置' : '自定义'],
         ['备注', previous.remark, payload.remark],
       ])) return
       await systemApi.configs.update(form.id, payload)
-      pushToast('参数已更新')
+      pushToast(publishing.value ? '公告已更新' : '参数已更新')
     } else {
+      // 手工输入公开键名也需要明确告知影响范围，确认前绝不调用新增接口。
+      if (mode.value && !payload.builtin && !await confirm({
+        title: '确认发布全员公告', confirmText: '确认发布',
+        message: `「${payload.name}」将以${mode.value.label}形式向所有登录账号展示。请确认正文不含隐私或密钥。`,
+      })) return
       await systemApi.configs.create(payload)
-      pushToast('参数已新增')
+      pushToast(mode.value && !payload.builtin ? '公告已发布' : '参数已新增')
     }
+    if (mode.value) noticeRevision.value++
     dialog.value = false
     await list.load()
     if (view.value === 'panel') loadPanel()
@@ -231,11 +255,15 @@ async function submit() {
 }
 
 async function remove(row: ConfigRow) {
-  const ok = await confirm({ title: '删除参数', message: `确认删除参数「${row.name}」（${row.key}）吗？读取该参数的功能将回到默认值。`, confirmText: '删除', danger: true })
+  const isNotice = !!noticeMode(row.key)
+  const ok = await confirm(isNotice
+    ? { title: '撤回公告', message: `撤回「${row.name}」将删除这条公告。所有账号刷新后将无法再查看，操作不可撤销。`, confirmText: '确认撤回', danger: true }
+    : { title: '删除参数', message: `确认删除参数「${row.name}」（${row.key}）吗？读取该参数的功能将回到默认值。`, confirmText: '删除', danger: true })
   if (!ok) return
   try {
     await systemApi.configs.remove(row.id)
-    pushToast('参数已删除')
+    if (isNotice) noticeRevision.value++
+    pushToast(isNotice ? '公告已撤回' : '参数已删除')
     await list.load()
     if (view.value === 'panel') loadPanel()
   } catch (error) {
@@ -317,6 +345,7 @@ async function remove(row: ConfigRow) {
 
     <template #actions>
       <Segmented :model-value="view" @update:model-value="switchView" label="视图" :options="VIEWS" />
+      <PermissionButton perm="system:config:add" icon="bell" @click="openNotice">发布公告</PermissionButton>
       <PermissionButton perm="system:config:add" variant="primary" icon="plus" @click="openCreate">新增参数</PermissionButton>
     </template>
 
@@ -326,7 +355,7 @@ async function remove(row: ConfigRow) {
       </Field>
     </template>
 
-    <template #cell-name="{ row }"><span class="cell-title">{{ row.name }}</span></template>
+    <template #cell-name="{ row }"><span class="cell-title">{{ row.name }}</span> <Tag v-if="noticeMode(row.key)" tone="info">{{ noticeMode(row.key)?.label }}</Tag></template>
     <template #cell-key="{ row }"><span class="code-chip">{{ row.key }}</span></template>
     <template #cell-value="{ row }"><span class="mono ellipsis" style="display: inline-block; max-width: 220px">{{ row.value }}</span></template>
     <template #cell-builtin="{ row }"><Tag :tone="row.builtin ? 'info' : 'neutral'">{{ row.builtin ? '系统内置' : '自定义' }}</Tag></template>
@@ -334,26 +363,49 @@ async function remove(row: ConfigRow) {
     <template #cell-actions="{ row }">
       <div class="row-actions">
         <PermissionButton perm="system:config:edit" icon-only icon="edit" label="编辑" @click="openEdit(row)" />
-        <PermissionButton v-if="!row.builtin" perm="system:config:remove" icon-only icon="trash" label="删除" danger @click="remove(row)" />
+        <PermissionButton v-if="!row.builtin" perm="system:config:remove" icon-only icon="trash" :label="noticeMode(row.key) ? '撤回公告' : '删除'" danger @click="remove(row)" />
       </div>
     </template>
 
-    <FormDialog :open="dialog" :title="form.id ? '编辑参数' : '新增参数'" :saving="saving" @close="dialog = false" @submit="submit">
-      <Field label="参数名称" required :error="errors.name">
-        <TextInput v-model="form.name" placeholder="例如 主框架-默认外观" :invalid="!!errors.name" />
-      </Field>
-      <Field label="参数键名" required :error="errors.key">
-        <TextInput v-model="form.key" placeholder="如 sys.index.appearance" :invalid="!!errors.key" :disabled="form.builtin && Boolean(form.id)" />
-      </Field>
-      <Field label="参数值" required :error="errors.value" span>
-        <TextInput v-model="form.value" :invalid="!!errors.value" />
-      </Field>
-      <Field label="备注" span :error="errors.remark" hint="最多 200 个字符，支持换行">
-        <TextInput v-model="form.remark" multiline :rows="2" placeholder="参数用途说明" :invalid="!!errors.remark" />
-      </Field>
-      <Field label="系统内置" group hint="内置参数不可删除，键名不可修改">
-        <Switch v-model="form.builtin" :label="form.builtin ? '是' : '否'" />
-      </Field>
+    <FormDialog :open="dialog" :title="publishing ? (form.id ? '编辑全员公告' : '发布全员公告') : (form.id ? '编辑参数' : '新增参数')" :submit-text="publishing && !form.id ? '发布' : '保存'" :saving="saving" @close="dialog = false" @submit="submit">
+      <!-- 公告表单开始。沿用参数的校验、权限和保存接口，专用键名由系统生成。 -->
+      <template v-if="publishing">
+        <Field label="展示方式" group span hint="所有登录账号可见。发布后可在表格中修改内容或撤回。">
+          <Tag v-if="form.id">{{ mode?.label }}</Tag>
+          <Segmented v-else class="notice-modes" :model-value="mode?.value ?? 'static'" :options="noticeModes" label="展示方式" @update:model-value="selectMode" />
+        </Field>
+        <Field label="公告标题" required span :error="errors.name">
+          <TextInput v-model="form.name" :invalid="!!errors.name" placeholder="例如 周末维护安排" />
+        </Field>
+        <Field label="公告正文" required span :error="errors.value" hint="最多 500 个字符，单段纯文本。内容更新后需要重新确认。">
+          <TextInput v-model="form.value" multiline :rows="4" :invalid="!!errors.value" />
+        </Field>
+      </template>
+      <!-- 公告表单结束 -->
+      <template v-else>
+        <Field label="参数名称" required :error="errors.name">
+          <TextInput v-model="form.name" placeholder="例如 主框架-默认外观" :invalid="!!errors.name" />
+        </Field>
+        <Field label="参数键名" required :error="errors.key">
+          <TextInput v-model="form.key" placeholder="如 sys.index.appearance" :invalid="!!errors.key" :disabled="form.builtin && Boolean(form.id)" />
+        </Field>
+        <Field label="参数值" required :error="errors.value" span>
+          <TextInput v-model="form.value" :invalid="!!errors.value" />
+        </Field>
+        <Field label="备注" span :error="errors.remark" hint="最多 200 个字符，支持换行">
+          <TextInput v-model="form.remark" multiline :rows="2" placeholder="参数用途说明" :invalid="!!errors.remark" />
+        </Field>
+        <Field label="系统内置" group hint="内置参数不可删除，键名不可修改">
+          <Switch v-model="form.builtin" :label="form.builtin ? '是' : '否'" />
+        </Field>
+      </template>
     </FormDialog>
   </ListPage>
 </template>
+
+<style scoped>
+/* 只收窄小屏上公告展示方式的按钮内边距，保证三个选项都能直接点到。 */
+@media (max-width: 380px) {
+  .notice-modes :deep(button) { padding-inline: 6px; }
+}
+</style>

@@ -1,6 +1,22 @@
 import type { HttpClient, QueryParams } from './http'
 import type { PageResult } from './system'
 
+/** 系统公告只返回公开的标题、正文和当前登录账号的阅读状态。编号按字符串处理。 */
+export interface Notice {
+  id: string
+  version: string // 内容版本，确认时必须原样带回
+  mode: 'static' | 'scroll' | 'popup' // 静态横幅、滚动横幅、弹窗
+  title: string
+  body: string
+  updated: string // 最近修改时间
+  read: boolean // 当前版本是否已确认
+}
+
+export interface NoticeSource {
+  list(signal: AbortSignal): Promise<Notice[]>
+  acknowledge(item: Notice): Promise<void>
+}
+
 export interface DashboardSummary {
   stats: Array<Record<string, unknown>>
   trend: number[]
@@ -44,6 +60,10 @@ export interface HealthStatus {
 export function createPortalApi(client: HttpClient) {
   return {
     health: () => client.get<HealthStatus>('/health'),
+    notices: {
+      list: (signal: AbortSignal) => client.get<Notice[]>('/notices', undefined, signal),
+      acknowledge: (item: Notice) => client.put<void>(`/notices/${item.id}/read`, { version: item.version }),
+    } satisfies NoticeSource,
     dashboard: {
       summary: (query?: QueryParams, signal?: AbortSignal) => client.get<DashboardSummary>('/dashboard/summary', query, signal),
     },

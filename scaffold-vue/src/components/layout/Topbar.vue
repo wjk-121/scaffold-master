@@ -7,7 +7,9 @@ import Avatar from '@/components/ui/Avatar.vue'
 import { currentUser } from '@/composables/auth'
 import { overlayEnter, overlayLeave } from '@/composables/motion'
 
+defineProps<{ unread: number }>()
 const emit = defineEmits<{
+  (e: 'notices'): void
   (e: 'toggle-rail'): void
   (e: 'command'): void
   (e: 'appearance'): void
@@ -85,6 +87,12 @@ onBeforeUnmount(() => closeMenu())
       <span class="cmd-text">搜索菜单</span>
       <span class="kbd">{{ isMac ? '⌘' : 'Ctrl' }} K</span>
     </button>
+    <!-- 公告入口开始。读完后保留铃铛，便于回看已读内容。 -->
+    <div class="notice-trigger">
+      <IconButton name="bell" :label="'公告中心，' + unread + ' 条未读'" @click="emit('notices')" />
+      <span v-if="unread" aria-hidden="true">{{ unread > 99 ? '99+' : unread }}</span>
+    </div>
+    <!-- 公告入口结束 -->
     <IconButton name="contrast" label="外观设置" @click="emit('appearance')" />
     <button
       ref="chip"
