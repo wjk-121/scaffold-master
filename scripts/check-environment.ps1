@@ -1,4 +1,6 @@
 ﻿# Windows PowerShell 5.1 与 PowerShell 7 共用。只检查当前项目，不安装依赖、不建库、不启动或关闭服务。
+# 首次初始化传入一张空白报告表和是否为新目录的判断。单独运行时仍执行全部七组检查。
+param([hashtable]$InitializationReport)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $originalDirectory = Get-Location
@@ -6,11 +8,17 @@ $front = Join-Path $root 'scaffold-vue'
 $config = @{}
 $problems = @{}
 $counts = @{ '正常'=0; '提示'=0; '异常'=0; '未验'=0 }
+$preflight = $null -ne $InitializationReport
+$fresh = $preflight -and $InitializationReport.Fresh
+if ($preflight) {
+    $counts['待准备'] = 0
+    $counts['已跳过'] = 0
+}
 $tools = @{}
 
 # 输出开始。未验表示还缺检查条件，不能把“跳过”计作通过。每组失败后继续检查下一组。
 function Show-Result([string]$State, [string]$Text) {
-    $colors = @{ '正常'='Green'; '提示'='Cyan'; '异常'='Red'; '未验'='Yellow' }
+    $colors = @{ '正常'='Green'; '提示'='Cyan'; '异常'='Red'; '未验'='Yellow'; '待准备'='Yellow'; '已跳过'='DarkCyan' }
     $counts[$State]++
     Write-Host "  [$State] $Text" -ForegroundColor $colors[$State]
 }
@@ -94,7 +102,8 @@ try {
         if ([IO.File]::Exists((Join-Path $root '启动.bat'))) { Show-Result '正常' '可以读取中文路径下的启动入口。' }
         if ((Get-Command conda.exe -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath "$env:USERPROFILE\anaconda3\Scripts\conda.exe")) {
             Show-Result '正常' '已找到 Conda 环境管理工具。'
-        } else { Show-Result '提示' '未找到 Conda 管理工具。已有独立环境可直接使用，安装或新建环境时请检查 Conda。' }
+        } elseif ($fresh) { Show-Result '待准备' '未找到 Conda 管理工具，新建独立环境前需要准备。' }
+        else { Show-Result '提示' '未找到 Conda 管理工具。已有独立环境可直接使用，安装或新建环境时请检查 Conda。' }
     }
 
     Invoke-Section '[02] 前端运行环境' {
@@ -107,12 +116,15 @@ try {
             $isConda = Test-Path -LiteralPath (Join-Path $dir 'conda-meta') -PathType Container
             if ($isConda) {
                 Show-Result '正常' "Conda 环境 $dir"
-            } else { Show-Result '异常' '没有找到独立 Conda 环境，请检查 CONDA_ENV 或 SCAFFOLD_NODE_ENV。' }
-            if (!$isConda) {
-                Show-Result '未验' '无法确认 Conda 环境，不运行该目录中的 Node.js 和 npm。'
-            } elseif (!(Test-Path -LiteralPath $node -PathType Leaf)) {
-                Show-Result '异常' '环境中缺少 node.exe，请在指定 Conda 环境安装 Node.js 22 或更高版本。'
+            } elseif ($fresh -and !$config.SCAFFOLD_NODE_ENV -and !$env:CONDA_ENV) {
+                Show-Result '待准备' '尚未创建项目 Conda 环境，本次不检查 Node.js 和 npm 版本。'
             } else {
+                Show-Result '异常' '没有找到独立 Conda 环境，请检查 CONDA_ENV 或 SCAFFOLD_NODE_ENV。'
+                Show-Result '未验' '无法确认 Conda 环境，不运行该目录中的 Node.js 和 npm。'
+            }
+            if ($isConda -and !(Test-Path -LiteralPath $node -PathType Leaf)) {
+                Show-Result '异常' '环境中缺少 node.exe，请在指定 Conda 环境安装 Node.js 22 或更高版本。'
+            } elseif ($isConda) {
                 try {
                     $version = Invoke-Probe $node '--version' @{}
                     if ($version -match '^v(\d+)\.\d+\.\d+$' -and [int]$Matches[1] -ge 22) {
@@ -134,7 +146,9 @@ try {
         $manifest = Get-Content -LiteralPath (Join-Path $front 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $packages = @($manifest.dependencies.PSObject.Properties.Name) + @($manifest.devDependencies.PSObject.Properties.Name)
         $missing = @($packages | Where-Object { !(Test-Path -LiteralPath (Join-Path $front "node_modules\$_\package.json")) })
-        if (!(Test-Path -LiteralPath (Join-Path $front 'node_modules\.bin\vite.cmd')) -or $missing -contains '@floating-ui/dom') {
+        if ($fresh -and !(Test-Path -LiteralPath (Join-Path $front 'node_modules'))) {
+            Show-Result '待准备' '前端依赖尚未安装。'
+        } elseif (!(Test-Path -LiteralPath (Join-Path $front 'node_modules\.bin\vite.cmd')) -or $missing -contains '@floating-ui/dom') {
             Show-Result '提示' '前端依赖尚不完整，双击启动会尝试按锁文件安装，请保证网络可用。'
         } elseif ($missing.Count) {
             Show-Result '异常' "缺少前端依赖 $($missing -join '、')。请在指定 Conda 环境的 scaffold-vue 目录运行 npm ci。"
@@ -156,6 +170,7 @@ try {
             $path = Get-BackendToolPath $program
             if (!$path) {
                 if ($env:JAVA_HOME) { Show-Result '异常' "JAVA_HOME 下找不到 bin\$program，请指定 JDK 根目录，路径末尾不要加 bin。" }
+                elseif ($fresh) { Show-Result '待准备' "未找到 $program，需要准备 JDK 17+。" }
                 else { Show-Result '异常' "未找到 $program，请安装 JDK 17+ 并设置 JAVA_HOME 或 Path。" }
                 continue
             }
@@ -176,7 +191,9 @@ try {
             $tools[$program] = $path
         }
         $maven = Get-BackendToolPath 'mvn.cmd'
-        if (!$maven) { Show-Result '异常' '未找到 mvn.cmd，请检查 MAVEN_HOME、M2_HOME 和 Path。' }
+        if (!$maven -and $fresh -and !$env:MAVEN_HOME -and !$env:M2_HOME) { Show-Result '待准备' '尚未找到 Maven。' }
+        elseif (!$maven) { Show-Result '异常' '未找到 mvn.cmd，请检查 MAVEN_HOME、M2_HOME 和 Path。' }
+        elseif ($fresh -and !$tools['java.exe']) { Show-Result '已跳过' '找到 Maven，待 Java 可用后再检查版本。' }
         else {
             Write-Host "  Maven 路径：$maven"
             try {
@@ -193,6 +210,11 @@ try {
     Invoke-Section '[04] MySQL 服务、数据库和表结构' {
         Test-ProjectFiles @('scaffold-system\sql\V1__init_schema.sql','scaffold-system\sql\V2__system_defaults.sql',
             'scaffold-system\sql\V3__access.sql','scaffold-system\sql\V4__auth_factor.sql')
+        # 初始化还没有确认资源归属。只核对仓库内的文件，不向配置中的目标发起连接。
+        if ($preflight) {
+            Show-Result '已跳过' '项目身份尚未核实，未连接 MySQL，未检查数据库内容。'
+            return
+        }
         if (!$config.Count -or ($problems.Keys -match '^DB_') -or ($problems.ports -and $config.DB_PORT -in $config.FRONTEND_PORT,$config.BACKEND_PORT,$config.REDIS_PORT)) {
             Show-Result '未验' '请先修复数据库配置或本机端口冲突，再检查 MySQL。'
             return
@@ -253,6 +275,11 @@ try {
     }
 
     Invoke-Section '[05] Redis 服务和持久化配置' {
+        if ($preflight) {
+            Test-ProjectFiles @('config\redis.local.conf')
+            Show-Result '已跳过' '项目身份尚未核实，未访问 Redis 实例或密码文件。'
+            return
+        }
         if (!$config.Count -or ($problems.Keys -match '^(LOCAL_)?REDIS_') -or ($problems.ports -and $config.REDIS_PORT -in $config.FRONTEND_PORT,$config.BACKEND_PORT,$config.DB_PORT)) {
             Show-Result '未验' '请先修复 Redis 配置或端口冲突。'
             return
@@ -344,7 +371,14 @@ try {
     }
 
     Invoke-Section '[07] 本机配置、密钥和运行目录' {
-        foreach ($key in ($problems.Keys | Sort-Object)) { Show-Result '异常' $problems[$key] }
+        foreach ($key in ($problems.Keys | Sort-Object)) {
+            # 只放宽新目录中确实缺失的字段。示例损坏、已有密钥过短等仍须原样报错。
+            if ($fresh -and $config.Count -and $key -eq 'file' -and !(Test-Path -LiteralPath 'config\local.env')) {
+                Show-Result '待准备' '尚无 config/local.env，本次不会创建。'
+            } elseif ($fresh -and $key -in 'DB_USERNAME','DB_PASSWORD','JWT_SECRET' -and !$config[$key]) {
+                Show-Result '待准备' "$key 尚未设置。"
+            } else { Show-Result '异常' $problems[$key] }
+        }
         if ($config.Count) {
             if (Test-Path -LiteralPath 'config\local.env' -PathType Leaf) { Show-Result '正常' '已读取 config/local.env。' }
             elseif (!$problems.file) { Show-Result '提示' '未使用本机文件，已读取进程环境变量。' }
@@ -372,6 +406,11 @@ try {
     }
 
     # 汇总开始。退出码供后续脚本使用，双击时由批处理保留窗口。
+    if ($preflight) {
+        # 仅回传数字，配置值留在当前脚本作用域。由初始化主入口统一处理结果与退出码。
+        $InitializationReport.Counts = $counts
+        return
+    }
     Write-Host ''
     Write-Host "检查完成    正常 $($counts['正常'])    提示 $($counts['提示'])    异常 $($counts['异常'])    未验 $($counts['未验'])"
     if ($counts['异常']) {
