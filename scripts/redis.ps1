@@ -2,9 +2,12 @@
 param(
     [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot),
     [switch]$Stop,
-    [ValidateRange(1,65535)][int]$Port = 16379
+    [ValidateRange(1,65535)][int]$Port = 16379,
+    # 环境检查只读取归属和连接信息。传入此表时，禁止生成文件、启停进程或改变数据。
+    [hashtable]$Inspect
 )
 $ErrorActionPreference = 'Stop'
+if ($Stop -and $null -ne $Inspect) { throw '检查模式不能停止服务。' }
 $data = Join-Path $ProjectRoot 'runtime\redis'
 $identity = Join-Path $data 'owner.json'
 $auth = Join-Path $data 'auth.conf'
@@ -37,7 +40,8 @@ if (Test-Path -LiteralPath $identity) {
 
 # 程序定位开始。安装在其他位置时可指定程序所在文件夹，不能从旧项目读取数据或配置。
 if (!$bin) {
-    $bin = 'D:\devtools\redis\Redis-8.10.2-Windows-x64-msys2'
+    . ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $ProjectRoot 'scripts\runtime-tools.ps1'))))
+    $bin = $redisDefaultDirectory
     if (!(Test-Path -LiteralPath $bin)) {
         $command = Get-Command redis-server.exe -ErrorAction SilentlyContinue
         if (!$command) { throw '找不到 Redis，请将 SCAFFOLD_REDIS_BIN 设为 Redis 程序目录。' }
@@ -83,6 +87,8 @@ if (!(Test-Path -LiteralPath $auth)) {
     if ($listener -or ((Test-Path -LiteralPath $data) -and (Get-ChildItem -LiteralPath $data -Force))) {
         throw '数据目录中已有文件但缺少本机密码配置，请先检查 runtime\redis。'
     }
+    # 第一次运行时还没有目录和密码，这是正常的待启动状态。
+    if ($null -ne $Inspect) { $Inspect.Running = $false; return }
     [void][IO.Directory]::CreateDirectory($data)
     $bytes = New-Object byte[] 32
     $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -97,6 +103,15 @@ if (!(Test-Path -LiteralPath $auth)) {
 $setting = [IO.File]::ReadAllText($auth).Trim()
 if ($setting -notmatch '^requirepass ([A-Za-z0-9+/]{43}=)$') { throw '本机 Redis 密码文件格式异常，请检查 auth.conf。' }
 $password = $Matches[1]
+if ($null -ne $Inspect) {
+    $Inspect.Running = [bool]$listener
+    if ($listener) {
+        # 端口归属已通过上面的路径、进程号和启动时间核对。仅交给本次连接检查，不写到控制台。
+        $Inspect.Cli = $cli
+        $Inspect.Password = $password
+    }
+    return
+}
 # 数据目录结束。
 
 # 服务启动开始。传入相对路径适配当前 Windows 版 Redis，数据库文件全部留在本项目。

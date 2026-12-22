@@ -3,13 +3,20 @@ param(
     [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot),
     [switch]$NewProject,
     [switch]$RedisOnly,
-    [hashtable]$Settings
+    [hashtable]$Settings,
+    # 仅供环境检查收集多项错误。正常启动未传此参数时仍遇错即停。
+    [hashtable]$Problems
 )
 $ErrorActionPreference = 'Stop'
 $example = Join-Path $ProjectRoot 'config\local.example.env'
 $privateFile = Join-Path $ProjectRoot 'config\local.env'
 $keys = 'JWT_SECRET','MFA_MASTER_KEY','BARK_MASTER_KEY'
 $utf8 = New-Object System.Text.UTF8Encoding($false, $true)
+
+function Add-ConfigProblem([string]$Field, [string]$Message) {
+    if ($null -eq $Problems) { throw $Message }
+    $Problems[$Field] = $Message
+}
 
 # 新项目配置开始。只有明确指定新项目时才生成密钥，正常启动绝不修改本机文件。
 if ($NewProject) {
@@ -77,17 +84,17 @@ foreach ($name in @($config.Keys)) {
     }
 }
 if ($overrides.Count) { Write-Host ('本次优先使用环境变量 ' + ($overrides -join '、')) -ForegroundColor Yellow }
-if (!$hasFile -and !$config.JWT_SECRET) { throw '缺少 config/local.env。已有项目请恢复原配置，全新空库请按 README 创建配置。' }
+if (!$hasFile -and !$config.JWT_SECRET) { Add-ConfigProblem 'file' '缺少 config/local.env。已有项目请恢复原配置，全新空库请按 README 创建配置。' }
 # 读取结束。
 
 # 启动前检查开始。出错时只说明字段和修复办法，不把原始值写进控制台。
 foreach ($name in 'PROJECT_NAME','CONDA_ENV','DB_HOST','DB_USERNAME','DB_PASSWORD','DB_TIMEZONE') {
-    if ([string]::IsNullOrWhiteSpace($config[$name])) { throw "请在 config/local.env 或环境中填写 $name。" }
+    if ([string]::IsNullOrWhiteSpace($config[$name])) { Add-ConfigProblem $name "请在 config/local.env 或环境中填写 $name。" }
 }
-if ($config.DB_NAME -notmatch '^[a-zA-Z0-9_]+$') { throw 'DB_NAME 仅支持字母、数字和下划线。' }
-if ($config.AUTO_OPEN_BROWSER -notin 'true','false') { throw 'AUTO_OPEN_BROWSER 仅支持 true 或 false。' }
+if ($config.DB_NAME -notmatch '^[a-zA-Z0-9_]+$') { Add-ConfigProblem 'DB_NAME' 'DB_NAME 仅支持字母、数字和下划线。' }
+if ($config.AUTO_OPEN_BROWSER -notin 'true','false') { Add-ConfigProblem 'AUTO_OPEN_BROWSER' 'AUTO_OPEN_BROWSER 仅支持 true 或 false。' }
 foreach ($name in 'FRONTEND_HOST','BACKEND_HOST') {
-    if ($config[$name] -notin '127.0.0.1','localhost') { throw "$name 仅允许 127.0.0.1 或 localhost。" }
+    if ($config[$name] -notin '127.0.0.1','localhost') { Add-ConfigProblem $name "$name 仅允许 127.0.0.1 或 localhost。" }
     # 统一走 IPv4，避免 localhost 在浏览器和代理中分别指向不同地址。
     $config[$name] = '127.0.0.1'
 }
@@ -96,31 +103,32 @@ if (!$config.REDIS_HOST) { $config.REDIS_HOST = '127.0.0.1' }
 if (!$config.REDIS_PORT) { $config.REDIS_PORT = if ($config.ExternalRedis) { '16379' } else { $config.LOCAL_REDIS_PORT } }
 foreach ($name in 'FRONTEND_PORT','BACKEND_PORT','DB_PORT','LOCAL_REDIS_PORT','REDIS_PORT') {
     $value = $config[$name]
-    if ($value -notmatch '^[1-9][0-9]{0,4}$' -or [int]$value -gt 65535) { throw "$name 必须在 1 到 65535 之间。" }
+    if ($value -notmatch '^[1-9][0-9]{0,4}$' -or [int]$value -gt 65535) { Add-ConfigProblem $name "$name 必须在 1 到 65535 之间。" }
 }
 $ports = @($config.FRONTEND_PORT, $config.BACKEND_PORT)
 foreach ($service in 'DB','REDIS') {
     if ($config[$service + '_HOST'] -in 'localhost','127.0.0.1','::1') { $ports += $config[$service + '_PORT'] }
 }
-if (@($ports | Select-Object -Unique).Count -ne $ports.Count) { throw '本机服务端口重复，请检查前端、后端、MySQL 和 Redis 配置。' }
+if (@($ports | Select-Object -Unique).Count -ne $ports.Count) { Add-ConfigProblem 'ports' '本机服务端口重复，请检查前端、后端、MySQL 和 Redis 配置。' }
 if ([string]::IsNullOrWhiteSpace($config.JWT_SECRET) -or $utf8.GetByteCount($config.JWT_SECRET) -lt 32) {
-    throw 'JWT_SECRET 至少需要 32 个 UTF-8 字节，请检查原配置。'
+    Add-ConfigProblem 'JWT_SECRET' 'JWT_SECRET 至少需要 32 个 UTF-8 字节，请检查原配置。'
 }
 foreach ($name in 'MFA_MASTER_KEY','BARK_MASTER_KEY') {
     # 单独使用环境变量的老项目可以继续关闭可选功能。使用本机文件时防止误删密钥后静默启动。
     if (($hasFile -or $config[$name]) -and $config[$name].Trim().Length -lt 32) {
-        throw "$name 至少需要 32 个字符，已有绑定请恢复原密钥。"
+        Add-ConfigProblem $name "$name 至少需要 32 个字符，已有绑定请恢复原密钥。"
     }
 }
 $used = @()
 foreach ($key in $keys) {
     if (!$config[$key]) { continue }
-    if ($used -ccontains $config[$key]) { throw '登录、验证器与 Bark 必须使用不同密钥。' }
+    if ($used -ccontains $config[$key]) { Add-ConfigProblem 'duplicateSecrets' '登录、验证器与 Bark 必须使用不同密钥。' }
     $used += $config[$key]
 }
 if ($null -ne $Settings) {
     foreach ($name in $config.Keys) { $Settings[$name] = $config[$name] }
 }
+if ($null -ne $Problems) { return }
 $mode = if ($config.ExternalRedis) { '外部' } else { '项目专属' }
 Write-Host "配置检查通过。前端 $($config.FRONTEND_PORT)，后端 $($config.BACKEND_PORT)，$mode Redis $($config.REDIS_PORT)。"
 # 启动前检查结束。

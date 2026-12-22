@@ -31,8 +31,9 @@ Write-Host "正在完整启动$($settings.PROJECT_NAME)，请保留这个窗口�
 # 环境检查开始。只使用指定 Conda 环境里的 Node 和 npm，不依赖系统安装的版本。
 $front = Join-Path $root 'scaffold-vue'
 $back = Join-Path $root 'scaffold-system'
-$envDir = Join-Path $env:USERPROFILE "anaconda3\envs\$($settings.CONDA_ENV)"
-if ($settings.SCAFFOLD_NODE_ENV) { $envDir = $settings.SCAFFOLD_NODE_ENV }
+# 和环境检查共用工具查找与端口探测，保持双击启动原有的查找顺序。
+. ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $root 'scripts\runtime-tools.ps1'))))
+$envDir = Get-FrontendDirectory $settings
 $node = Join-Path $envDir 'node.exe'
 $npm = Join-Path $envDir 'npm.cmd'
 if (!(Test-Path -LiteralPath $node) -or !(Test-Path -LiteralPath $npm)) {
@@ -40,32 +41,16 @@ if (!(Test-Path -LiteralPath $node) -or !(Test-Path -LiteralPath $npm)) {
 }
 if ([int](& $node -p 'parseInt(process.versions.node)') -lt 22) { throw '请使用 Node.js 22 或更高版本的 Conda 环境。' }
 
-# 只检查连接能否建立，不创建数据库、不执行 SQL，也不强制关闭占用端口的进程。
-function Test-ServicePort([string]$Address, [int]$Port) {
-    $client = New-Object Net.Sockets.TcpClient
-    try { return ($client.ConnectAsync($Address,$Port).Wait(2000) -and $client.Connected) }
-    catch { return $false }
-    finally { $client.Dispose() }
-}
 if (Test-ServicePort $frontHost $port) {
     throw "前端端口 $port 已占用。若本项目已经运行，请直接访问 http://${frontHost}:$port/ ，否则先检查占用程序。"
 }
 $missing = @()
-if (!$env:JAVA_HOME -and (Test-Path 'C:\Program Files\Java\jdk-21\bin\javac.exe')) {
-    $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21'
-}
-if ($env:JAVA_HOME) { $env:Path = "$env:JAVA_HOME\bin;$env:Path" }
-if (!(Get-Command javac.exe -ErrorAction SilentlyContinue)) { $missing += '请配置 JDK 17 或更高版本的 JAVA_HOME。' }
-# 优先沿用现有 Maven。只在本次启动窗口补充工具路径，不修改系统配置，也不载入旧项目的脚本。
-if (!(Get-Command mvn.cmd -ErrorAction SilentlyContinue)) {
-    foreach ($homeDir in @($env:MAVEN_HOME, $env:M2_HOME, 'D:\devtools\apache-maven-3.9.16')) {
-        if ($homeDir -and (Test-Path -LiteralPath "$homeDir\bin\mvn.cmd")) {
-            $env:Path = "$homeDir\bin;$env:Path"
-            break
-        }
-    }
-}
-if (!(Get-Command mvn.cmd -ErrorAction SilentlyContinue)) { $missing += '请安装 Maven 并把 bin 目录加入 Path。' }
+Set-BackendToolPath
+# 固定本次使用的实际路径，避免换工作目录或临时加入前端工具后选中另一套程序。
+$java = Get-BackendToolPath 'java.exe'
+$maven = Get-BackendToolPath 'mvn.cmd'
+if (!$java -or !(Get-BackendToolPath 'javac.exe')) { $missing += '请配置包含 java.exe 和 javac.exe 的 JDK 17 或更高版本，核对 JAVA_HOME。' }
+if (!$maven) { $missing += '请安装 Maven 并把 bin 目录加入 Path。' }
 if (Test-ServicePort $backHost $backPort) { $missing += "$backPort 端口已占用。请先确认并停止重复运行的后端，再双击启动。" }
 $dbHost = $settings.DB_HOST
 $dbPort = [int]$settings.DB_PORT
@@ -93,7 +78,7 @@ if (!(Test-Path 'node_modules\.bin\vite.cmd') -or !(Test-Path 'node_modules\@flo
 Set-Location -LiteralPath $back
 $env:Path = $originalPath
 Write-Host '正在编译后端，首次下载依赖可能较慢...'
-& mvn.cmd -pl scaffold-admin -am package '-DskipTests'
+& $maven -pl scaffold-admin -am package '-DskipTests'
 if ($LASTEXITCODE -ne 0) { throw '后端编译失败，请查看上方 Maven 提示。' }
 $jar = 'scaffold-admin\target\scaffold-admin-0.1.0-SNAPSHOT.jar'
 if (!(Test-Path $jar)) { throw "没有找到后端程序 $jar" }
@@ -108,7 +93,7 @@ if (!$externalRedis) {
 # 仅在创建后端进程时传入数据库、缓存和密钥。即使启动报错，也立即清除当前窗口中的副本。
 try {
     foreach ($key in $backendKeys) { [Environment]::SetEnvironmentVariable($key, $settings[$key], 'Process') }
-    $server = Start-Process -FilePath 'java.exe' -ArgumentList '-jar',$jar,"--server.address=$backHost","--server.port=$backPort" -WorkingDirectory $back -PassThru
+    $server = Start-Process -FilePath $java -ArgumentList '-jar',$jar,"--server.address=$backHost","--server.port=$backPort" -WorkingDirectory $back -PassThru
 } finally {
     foreach ($key in $backendKeys) {
         [Environment]::SetEnvironmentVariable($key, $null, 'Process')
