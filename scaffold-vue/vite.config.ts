@@ -24,7 +24,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    open: true,
+    // 双击启动可以关闭浏览器自动弹出，单独运行 npm run dev 仍按原习惯打开。
+    open: process.env.AUTO_OPEN_BROWSER !== 'false',
     proxy: {
       '/api': {
         target: apiProxyTarget,

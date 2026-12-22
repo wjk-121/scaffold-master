@@ -1,13 +1,41 @@
 ﻿# 此脚本只管理模板自己的 Redis。启动入口传入项目目录，手工停止时也可以直接从脚本位置找到它。
-param([string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot), [switch]$Stop)
+param(
+    [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot),
+    [switch]$Stop,
+    [ValidateRange(1,65535)][int]$Port = 16379
+)
 $ErrorActionPreference = 'Stop'
-$port = 16379
 $data = Join-Path $ProjectRoot 'runtime\redis'
 $identity = Join-Path $data 'owner.json'
 $auth = Join-Path $data 'auth.conf'
 
-# 程序定位开始。安装在其他位置时可指定程序所在文件夹，不能从旧项目读取数据或配置。
+# 双击启动时已传好端口和工具路径。手动启停也沿用同一份配置，不把数据库和业务密钥传给 Redis。
 $bin = $env:SCAFFOLD_REDIS_BIN
+if (!$PSBoundParameters.ContainsKey('Port')) {
+    $redisOptions = @{}
+    $loader = Join-Path $ProjectRoot 'scripts\runtime-config.ps1'
+    & ([scriptblock]::Create([IO.File]::ReadAllText($loader))) -ProjectRoot $ProjectRoot -RedisOnly -Settings $redisOptions
+    $bin = $redisOptions.SCAFFOLD_REDIS_BIN
+    if (!$Stop) {
+        $requested = $redisOptions.LOCAL_REDIS_PORT
+        if ($requested -notmatch '^[1-9][0-9]{0,4}$' -or [int]$requested -gt 65535) { throw '请检查 LOCAL_REDIS_PORT。' }
+        $port = [int]$requested
+    }
+}
+
+# 停止时按上次启动的记录找服务。换端口前先停旧实例，不能让两个进程同时写同一份数据。
+# 兼容 T00-05 已有记录，当时项目专属服务固定使用 16379。
+if (Test-Path -LiteralPath $identity) {
+    $record = Get-Content -LiteralPath $identity -Raw -Encoding UTF8 | ConvertFrom-Json
+    $previousPort = if ($record.port) { [int]$record.port } else { 16379 }
+    if ($Stop) {
+        $port = $previousPort
+    } elseif ($port -ne $previousPort -and (Get-Process -Id $record.processId -ErrorAction SilentlyContinue)) {
+        throw "请先停止原端口 $previousPort 的项目 Redis，再切换端口。"
+    }
+}
+
+# 程序定位开始。安装在其他位置时可指定程序所在文件夹，不能从旧项目读取数据或配置。
 if (!$bin) {
     $bin = 'D:\devtools\redis\Redis-8.10.2-Windows-x64-msys2'
     if (!(Test-Path -LiteralPath $bin)) {
@@ -28,7 +56,7 @@ function Get-RedisListener {
     }
 }
 function Assert-ProjectRedis($listener) {
-    if (!(Test-Path -LiteralPath $identity)) { throw '16379 端口被其他服务占用，未连接或关闭该服务。' }
+    if (!(Test-Path -LiteralPath $identity)) { throw "$port 端口被其他服务占用，未连接或关闭该服务。" }
     $owner = Get-Content -LiteralPath $identity -Raw -Encoding UTF8 | ConvertFrom-Json
     $process = Get-Process -Id $owner.processId -ErrorAction Stop
     if (@($listener).Count -ne 1 -or $listener.OwningProcess -ne $process.Id -or
@@ -73,7 +101,7 @@ $password = $Matches[1]
 
 # 服务启动开始。传入相对路径适配当前 Windows 版 Redis，数据库文件全部留在本项目。
 if (!$listener) {
-    $server = Start-Process -FilePath $exe -ArgumentList '../../config/redis.local.conf' -WorkingDirectory $data -WindowStyle Hidden -PassThru
+    $server = Start-Process -FilePath $exe -ArgumentList '../../config/redis.local.conf','--port',"$port" -WorkingDirectory $data -WindowStyle Hidden -PassThru
     $started = $server.StartTime.ToUniversalTime().Ticks.ToString()
     for ($i = 0; $i -lt 15; $i++) {
         if ($server.HasExited) { throw 'Redis 提前退出，请查看 runtime\redis\redis.log。' }
@@ -81,8 +109,8 @@ if (!$listener) {
         if ($listener) { break }
         Start-Sleep -Milliseconds 300
     }
-    if (!$listener -or $server.HasExited -or $listener.OwningProcess -ne $server.Id) { throw 'Redis 没有按预期监听本机 16379 端口。' }
-    @{processId=$server.Id; started=$started; directory=$data} | ConvertTo-Json | Set-Content -LiteralPath $identity -Encoding UTF8
+    if (!$listener -or $server.HasExited -or $listener.OwningProcess -ne $server.Id) { throw "Redis 没有按预期监听本机 $port 端口。" }
+    @{processId=$server.Id; started=$started; directory=$data; port=$port} | ConvertTo-Json | Set-Content -LiteralPath $identity -Encoding UTF8
     $server = Assert-ProjectRedis $listener
 }
 # 服务启动结束。
@@ -103,7 +131,7 @@ try {
         $env:REDIS_HOST = '127.0.0.1'
         $env:REDIS_PORT = [string]$port
         $env:REDIS_PASSWORD = $password
-        Write-Host '本机 Redis 已就绪，端口 16379。'
+        Write-Host "本机 Redis 已就绪，端口 $port。"
     }
 } finally { $env:REDISCLI_AUTH = $originalAuth }
 # 健康检查和停止结束。

@@ -20,8 +20,8 @@ public class DbInit {
         String host = env("DB_HOST", "localhost");
         String port = env("DB_PORT", "3306");
         String db = env("DB_NAME", "scaffold_system");
-        String user = env("DB_USERNAME", "root");
-        String pass = env("DB_PASSWORD", "root");
+        String user = requiredEnv("DB_USERNAME");
+        String pass = requiredEnv("DB_PASSWORD");
         if (!db.matches("[A-Za-z0-9_]+")) throw new IllegalArgumentException("DB_NAME 只能包含字母、数字和下划线");
         String zone = env("DB_TIMEZONE", "+08:00");
         String params = "useUnicode=true&characterEncoding=utf8&useSSL=false&allowPublicKeyRetrieval=true&allowMultiQueries=true";
@@ -62,6 +62,16 @@ public class DbInit {
     private static int version(Path file) {
         String name = file.getFileName().toString();
         return Integer.parseInt(name.substring(1, name.indexOf("__")));
+    }
+
+    // 初始化工具也必须明确提供连接账号和密码，避免未配置时误用模板作者的本机账号。
+    // 只提示缺少哪个变量，异常信息中不带任何实际凭据。
+    private static String requiredEnv(String key) {
+        String value = System.getenv(key);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("请先配置数据库环境变量 " + key);
+        }
+        return value;
     }
 
     private static String env(String key, String fallback) {

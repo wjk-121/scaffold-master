@@ -11,14 +11,28 @@ exit /b
 # POWERSHELL_START
 $ErrorActionPreference = 'Stop'
 
-Write-Host '正在完整启动通用后台管理系统，请保留这个窗口。' -ForegroundColor Cyan
+# 统一配置开始。仅读取项目自带的脚本，local.env 的内容始终按普通文本处理。
+$root = Get-Location
+$settings = @{}
+$configScript = Join-Path $root 'scripts\runtime-config.ps1'
+& ([scriptblock]::Create([IO.File]::ReadAllText($configScript))) -ProjectRoot $root.Path -Settings $settings
+# 先收起当前进程继承的后端配置，让 npm、编译工具和 Redis 子进程拿不到数据库密码和业务密钥。
+$backendKeys = 'DB_HOST','DB_PORT','DB_NAME','DB_USERNAME','DB_PASSWORD','DB_TIMEZONE',
+               'REDIS_HOST','REDIS_PORT','REDIS_PASSWORD','JWT_SECRET','MFA_MASTER_KEY','BARK_MASTER_KEY'
+foreach ($key in $backendKeys) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
+$env:SCAFFOLD_REDIS_BIN = $settings.SCAFFOLD_REDIS_BIN
+$port = [int]$settings.FRONTEND_PORT
+$backPort = [int]$settings.BACKEND_PORT
+$frontHost = $settings.FRONTEND_HOST
+$backHost = $settings.BACKEND_HOST
+Write-Host "正在完整启动$($settings.PROJECT_NAME)，请保留这个窗口。" -ForegroundColor Cyan
+# 统一配置结束。
 
 # 环境检查开始。只使用指定 Conda 环境里的 Node 和 npm，不依赖系统安装的版本。
-$root = Get-Location
 $front = Join-Path $root 'scaffold-vue'
 $back = Join-Path $root 'scaffold-system'
-$envDir = Join-Path $env:USERPROFILE 'anaconda3\envs\scaffold_frontend'
-if ($env:SCAFFOLD_NODE_ENV) { $envDir = $env:SCAFFOLD_NODE_ENV }
+$envDir = Join-Path $env:USERPROFILE "anaconda3\envs\$($settings.CONDA_ENV)"
+if ($settings.SCAFFOLD_NODE_ENV) { $envDir = $settings.SCAFFOLD_NODE_ENV }
 $node = Join-Path $envDir 'node.exe'
 $npm = Join-Path $envDir 'npm.cmd'
 if (!(Test-Path -LiteralPath $node) -or !(Test-Path -LiteralPath $npm)) {
@@ -33,9 +47,8 @@ function Test-ServicePort([string]$Address, [int]$Port) {
     catch { return $false }
     finally { $client.Dispose() }
 }
-$port = 5174
-if (Test-ServicePort '127.0.0.1' $port) {
-    throw "前端端口 $port 已占用。若本项目已经运行，请直接访问 http://127.0.0.1:$port/ ，否则先检查占用程序。"
+if (Test-ServicePort $frontHost $port) {
+    throw "前端端口 $port 已占用。若本项目已经运行，请直接访问 http://${frontHost}:$port/ ，否则先检查占用程序。"
 }
 $missing = @()
 if (!$env:JAVA_HOME -and (Test-Path 'C:\Program Files\Java\jdk-21\bin\javac.exe')) {
@@ -53,13 +66,13 @@ if (!(Get-Command mvn.cmd -ErrorAction SilentlyContinue)) {
     }
 }
 if (!(Get-Command mvn.cmd -ErrorAction SilentlyContinue)) { $missing += '请安装 Maven 并把 bin 目录加入 Path。' }
-if (Test-ServicePort '127.0.0.1' 18081) { $missing += '18081 端口已占用。请先确认并停止重复运行的后端，再双击启动。' }
-$dbHost = if ($env:DB_HOST) { $env:DB_HOST } else { 'localhost' }
-$dbPort = if ($env:DB_PORT) { [int]$env:DB_PORT } else { 3306 }
+if (Test-ServicePort $backHost $backPort) { $missing += "$backPort 端口已占用。请先确认并停止重复运行的后端，再双击启动。" }
+$dbHost = $settings.DB_HOST
+$dbPort = [int]$settings.DB_PORT
 # 未指定外部服务时，统一使用本项目自己的 Redis。外部服务只检查连通性，绝不替其启停。
-$externalRedis = $env:REDIS_HOST -or $env:REDIS_PORT -or $env:REDIS_PASSWORD
-$redisHost = if ($env:REDIS_HOST) { $env:REDIS_HOST } else { '127.0.0.1' }
-$redisPort = if ($env:REDIS_PORT) { [int]$env:REDIS_PORT } else { 16379 }
+$externalRedis = $settings.ExternalRedis
+$redisHost = $settings.REDIS_HOST
+$redisPort = [int]$settings.REDIS_PORT
 if (!(Test-ServicePort $dbHost $dbPort)) { $missing += "无法连接 MySQL ${dbHost}:$dbPort，请先启动或检查配置。" }
 if ($externalRedis -and !(Test-ServicePort $redisHost $redisPort)) { $missing += "无法连接 Redis ${redisHost}:$redisPort，请先启动或检查配置。" }
 if ($missing.Count) { $missing | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }; throw '请按上方提示补齐启动条件，再双击启动。' }
@@ -88,38 +101,40 @@ if (!(Test-Path $jar)) { throw "没有找到后端程序 $jar" }
 # 编译成功后再启动专属 Redis，防止依赖下载失败时留下无用的服务。
 if (!$externalRedis) {
     $redisScript = Join-Path $root 'scripts\redis.ps1'
-    & ([scriptblock]::Create([IO.File]::ReadAllText($redisScript))) -ProjectRoot $root.Path
+    & ([scriptblock]::Create([IO.File]::ReadAllText($redisScript))) -ProjectRoot $root.Path -Port $redisPort
+    $settings.REDIS_PASSWORD = $env:REDIS_PASSWORD
 }
 
-# 优先沿用已配置的密钥。临时开发密钥只传给本次后端，不打印也不写入文件。
-if (!$env:JWT_SECRET) {
-    $bytes = New-Object byte[] 32
-    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
-    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
-    $env:JWT_SECRET = [Convert]::ToBase64String($bytes)
-    Write-Host '本次使用临时登录签名密钥，下次重启需重新登录。' -ForegroundColor Yellow
+# 仅在创建后端进程时传入数据库、缓存和密钥。即使启动报错，也立即清除当前窗口中的副本。
+try {
+    foreach ($key in $backendKeys) { [Environment]::SetEnvironmentVariable($key, $settings[$key], 'Process') }
+    $server = Start-Process -FilePath 'java.exe' -ArgumentList '-jar',$jar,"--server.address=$backHost","--server.port=$backPort" -WorkingDirectory $back -PassThru
+} finally {
+    foreach ($key in $backendKeys) {
+        [Environment]::SetEnvironmentVariable($key, $null, 'Process')
+        $settings.Remove($key)
+    }
 }
-$env:VITE_API_PROXY_TARGET = 'http://127.0.0.1:18081'
-$server = Start-Process -FilePath 'java.exe' -ArgumentList '-jar',$jar,'--server.address=127.0.0.1','--server.port=18081' -WorkingDirectory $back -PassThru
 Write-Host '正在等待后端启动。请保留新打开的后端窗口。'
 $ready = $false
 for ($i = 0; $i -lt 90; $i++) {
     if ($server.HasExited) { throw '后端提前退出。请检查数据库是否已按 README 初始化，以及账号、密码和服务配置。' }
-    if (Test-ServicePort '127.0.0.1' 18081) { $ready = $true; break }
+    if (Test-ServicePort $backHost $backPort) { $ready = $true; break }
     Start-Sleep -Seconds 1
 }
-if (!$ready) { throw '后端仍未监听 18081，请查看后端窗口。请先确认后端状态再重新启动。' }
+if (!$ready) { throw "后端仍未监听 $backPort，请查看后端窗口。请先确认后端状态再重新启动。" }
 # 后端启动结束
 
-# 前端启动开始。仅监听本机，浏览器由 Vite 打开。清除子进程不需要的后端密钥，不影响系统环境变量。
-foreach ($key in 'JWT_SECRET','DB_PASSWORD','REDIS_PASSWORD','BARK_MASTER_KEY','MFA_MASTER_KEY') {
-    Remove-Item "Env:$key" -ErrorAction SilentlyContinue
-}
+# 前端启动开始。仅传递开发代理地址和打开浏览器的偏好，前后端端口从同一份配置读取。
+$env:VITE_API_PROXY_TARGET = "http://${backHost}:$backPort"
+$env:AUTO_OPEN_BROWSER = $settings.AUTO_OPEN_BROWSER.ToLowerInvariant()
 Set-Location -LiteralPath $front
 $env:Path = "$envDir;$envDir\Library\bin;$envDir\Scripts;$originalPath"
 $page = '/login'
-Write-Host "访问地址 http://127.0.0.1:$port$page" -ForegroundColor Green
+Write-Host "访问地址 http://${frontHost}:$port$page" -ForegroundColor Green
 Write-Host '运行期间保留窗口。在对应窗口按 Ctrl+C 可停止服务。'
-& $node 'node_modules\vite\bin\vite.js' --host 127.0.0.1 --port $port --strictPort --open $page
+$viteArgs = @('node_modules\vite\bin\vite.js','--host',$frontHost,'--port',$port,'--strictPort')
+if ($env:AUTO_OPEN_BROWSER -eq 'true') { $viteArgs += @('--open',$page) }
+& $node @viteArgs
 if ($LASTEXITCODE -ne 0) { throw '前端启动失败，请查看上方提示。' }
 # 前端启动结束
