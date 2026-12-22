@@ -4,10 +4,10 @@
 
 ## 开发入口
 
-- [项目地图](PROJECT_MAP.md)：按功能定位页面、接口、服务、SQL 和权限。
-- [设计规范](DESIGN.md)：珍珠玻璃主题、组件复用及交互规范。
-- [开发约定](AGENTS.md)、[更新日志](changelog.md)。
-- [后端架构](docs/backend-architecture.md)、[前后端接口约定](docs/frontend-backend-integration.md)、[前端架构](docs/admin-redesign-architecture.md)。
+- [项目地图](docs/通用后台管理脚手架项目地图.md)：按功能定位页面、接口、服务、SQL 和权限。
+- [设计规范](docs/珍珠玻璃设计规范.md)：珍珠玻璃主题、组件复用及交互规范。
+- [开发约定](docs/AGENTS.md)、[协作手册](docs/开发与人工验收协作手册.md)、[更新日志](docs/changelog.md)、[项目解读](docs/通用后台管理系统项目解读.md)。
+- [后端架构](docs/后端架构说明.md)、[前后端接口约定](docs/前后端接口约定.md)、[前端架构](docs/前端组件与页面架构.md)。
 
 ## 目录与技术栈
 
