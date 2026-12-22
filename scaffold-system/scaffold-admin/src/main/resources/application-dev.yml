@@ -12,8 +12,9 @@ spring:
         forceConnectionTimeZoneToSession: true
   data:
     redis:
-      host: ${REDIS_HOST:localhost}
-      port: ${REDIS_PORT:6379}
+      # 单独运行后端时也使用本项目的本机端口，避免误连其他系统的缓存。
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:16379}
       password: ${REDIS_PASSWORD:}
 
 logging:

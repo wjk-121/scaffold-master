@@ -1,40 +1,8 @@
--- 本地开发示例数据；组织信息仅供演示，电话留空，邮箱使用 example.com。
-INSERT IGNORE INTO sys_dept (id, parent_id, ancestors, dept_name, leader, phone, email, sort, status, create_by, update_by)
-VALUES
-    (1, 0, '0', '云原科技集团', '周明远', '', 'hq@example.com', 1, 1, 'system', 'system'),
-    (2, 1, '0,1', '研发中心', '陈思远', '', 'rd@example.com', 1, 1, 'system', 'system'),
-    (3, 1, '0,1', '产品中心', '赵晴', '', 'pm@example.com', 2, 1, 'system', 'system'),
-    (4, 1, '0,1', '职能中心', '钱伟', '', 'hr@example.com', 3, 1, 'system', 'system'),
-    (5, 2, '0,1,2', '平台架构部', '李维', '', 'arch@example.com', 1, 1, 'system', 'system'),
-    (6, 2, '0,1,2', '应用开发部', '吴敏', '', 'app@example.com', 2, 1, 'system', 'system'),
-    (7, 2, '0,1,2', '测试质量部', '韩雪', '', 'qa@example.com', 3, 1, 'system', 'system'),
-    (8, 3, '0,1,3', '产品设计部', '孙浩', '', 'design@example.com', 1, 1, 'system', 'system'),
-    (9, 3, '0,1,3', '用户研究部', '马玲', '', 'ux@example.com', 2, 0, 'system', 'system'),
-    (10, 4, '0,1,4', '人力资源部', '冯婷', '', 'people@example.com', 1, 1, 'system', 'system'),
-    (11, 4, '0,1,4', '财务部', '蒋文', '', 'finance@example.com', 2, 1, 'system', 'system');
-
-INSERT IGNORE INTO sys_post (id, post_code, post_name, sort, status, remark, create_by, update_by)
-VALUES
-    (1, 'ceo', '董事长', 1, 1, '集团最高管理岗位', 'system', 'system'),
-    (2, 'gm', '总经理', 2, 1, '分管业务线总经理', 'system', 'system'),
-    (3, 'tech_dir', '技术总监', 3, 1, '研发中心负责人', 'system', 'system'),
-    (4, 'pm', '产品经理', 4, 1, '负责产品规划与设计', 'system', 'system'),
-    (5, 'arch', '架构师', 5, 1, '平台架构设计岗位', 'system', 'system'),
-    (6, 'dev', '研发工程师', 6, 1, '前后端研发岗位', 'system', 'system'),
-    (7, 'qa', '测试工程师', 7, 1, '质量保障岗位', 'system', 'system'),
-    (8, 'hr', '人事专员', 8, 1, '人力资源岗位', 'system', 'system'),
-    (9, 'finance', '财务专员', 9, 0, '财务核算岗位', 'system', 'system');
-
+-- 只写入新系统启动要用的角色、菜单权限、字典和默认外观。业务表保持空白。
+-- 内置角色不包含登录账号。首次管理员在本机页面创建，部门和岗位由管理员按需添加。
 INSERT IGNORE INTO sys_role (id, role_name, role_code, data_scope, sort, status, builtin, remark, create_by, update_by)
 VALUES
-    (1, '超级管理员', 'super_admin', 'ALL', 1, 1, 1, '系统最高权限，不可删除', 'system', 'system'),
-    (2, '系统管理员', 'sys_admin', 'DEPT_AND_CHILD', 2, 1, 0, '负责系统日常配置与维护', 'system', 'system'),
-    (3, '业务管理员', 'biz_admin', 'DEPT', 3, 1, 0, '维护本部门业务数据', 'system', 'system'),
-    (4, '研发工程师', 'developer', 'SELF', 4, 1, 0, '使用代码生成与开发模块', 'system', 'system'),
-    (5, '审计专员', 'auditor', 'CUSTOM', 5, 1, 0, '查看操作日志与登录日志', 'system', 'system'),
-    (6, '只读访客', 'guest', 'SELF', 6, 0, 0, '仅可查看授权报表', 'system', 'system');
-
--- 新安装只提供角色和菜单，首位管理员由本机页面创建，不写入任何登录账号和密码。
+    (1, '超级管理员', 'super_admin', 'ALL', 1, 1, 1, '系统最高权限，不可删除', 'system', 'system');
 
 INSERT IGNORE INTO sys_menu (id, parent_id, menu_name, menu_type, icon, path, component, permission, sort, visible, status, create_by, update_by)
 VALUES
@@ -77,7 +45,7 @@ VALUES
     (300, 0, '系统工具', 'dir', 'tool', '/tool', '', '', 4, 1, 1, 'system', 'system'),
     (301, 300, '代码生成', 'menu', 'command', '/tool/generator', 'tool/gen/index', 'tool:gen:list', 1, 1, 1, 'system', 'system');
 
--- 超级管理员拥有全部菜单；其余角色由管理员在「角色管理」中按需授权
+-- 首次安装时把全部菜单授予内置超级管理员角色。后续新建角色由管理员自行授权。
 INSERT IGNORE INTO sys_role_menu (role_id, menu_id)
 SELECT 1, id FROM sys_menu;
 

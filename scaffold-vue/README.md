@@ -18,7 +18,7 @@ npm run test:unit
 npm run build
 ```
 
-默认地址为 `http://localhost:5173`，`/api` 代理到 `http://localhost:8080`，可通过 `VITE_API_PROXY_TARGET` 指定其他本地后端。后端与数据库准备见 [根目录 README](../README.md)。
+默认地址为 `http://localhost:5173`，`/api` 代理到 `http://localhost:18081`，可通过 `VITE_API_PROXY_TARGET` 指定其他本地后端。后端与数据库准备见 [根目录 README](../README.md)。
 
 首次使用请在本机完成超级管理员初始化。未连接后端时，可在开发服务器使用 `/login?preview=login`、`/login?preview=setup` 和 `/login?preview=waiting` 查看密码与 Bark 登录、首次设置和等待页。预览只做本地校验，示例验证码不产生会话。
 

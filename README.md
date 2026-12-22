@@ -15,12 +15,14 @@
 | --- | --- | --- |
 | `scaffold-system` | 后端 Maven 多模块工程 | Java 17+、Spring Boot 3.5、MyBatis、MySQL、Redis、JWT |
 | `scaffold-vue` | 管理后台 | Vue 3、TypeScript、Vite 6、Vue Router 4、GSAP 3、Floating UI，自有组件库 |
-| `scaffold-system/sql` | 首次初始化脚本 | `V1__init_schema.sql` 建表，`V2__seed_data.sql` 初始化角色与菜单，`V3__access.sql` 登记数据库与推送配置，`V4__auth_factor.sql` 保存验证器绑定 |
+| `scaffold-system/sql` | 首次初始化脚本 | `V1__init_schema.sql` 建表，`V2__system_defaults.sql` 初始化角色与菜单，`V3__access.sql` 登记数据库与推送配置，`V4__auth_factor.sql` 保存验证器绑定 |
 | `docs` | 当前架构说明 | 后端架构、前后端接口约定和前端组件架构 |
 
 当前包含工作台和 10 个管理页面；建筑、工作流模块已移除。
 
 ## 本地启动
+
+Windows 双击 `启动.bat` 使用前端端口 `5174` 和后端端口 `18081`。脚本默认查找 Anaconda 的 `scaffold_frontend` 环境，其他安装位置可用 `SCAFFOLD_NODE_ENV` 指定环境目录。Maven 可通过 Path、MAVEN_HOME 或 M2_HOME 提供。
 
 准备 JDK 17 或更新版本、Maven、Node.js 22+、MySQL 5.7+ 和 Redis 6.2+。前后端依赖均使用项目现有配置。
 
@@ -33,9 +35,10 @@
 | `DB_NAME` | 数据库名称 | `scaffold_system` |
 | `DB_USERNAME` / `DB_PASSWORD` | 数据库账号 / 密码 | 本地开发默认账号；按实际环境配置 |
 | `DB_TIMEZONE` | 数据库连接与会话时区 | `+08:00` |
-| `REDIS_HOST` / `REDIS_PORT` | Redis 地址 / 端口 | `localhost` / `6379` |
-| `REDIS_PASSWORD` | Redis 密码 | 空；按实际环境配置 |
-| `VITE_API_PROXY_TARGET` | 前端开发代理的后端地址 | `http://localhost:8080` |
+| `REDIS_HOST` / `REDIS_PORT` | Redis 地址 / 端口 | `127.0.0.1` / `16379` |
+| `REDIS_PASSWORD` | Redis 密码 | 双击启动时由脚本为项目专属实例生成并传给后端 |
+| `SCAFFOLD_REDIS_BIN` | Windows 版 Redis 程序目录 | 同时包含 redis-server.exe 和 redis-cli.exe 的文件夹 |
+| `VITE_API_PROXY_TARGET` | 前端开发代理的后端地址 | `http://localhost:18081` |
 
 可在启动后端的终端中生成本机密钥；生成结果保留在当前进程环境，不写入仓库：
 
@@ -58,7 +61,15 @@ java -jar scaffold-admin/target/scaffold-admin-0.1.0-SNAPSHOT.jar
 npm run dev
 ```
 
-浏览器访问 `http://localhost:5173`，后端本地端口为 `8080`；前端统一通过 `/api` 代理访问后端。
+浏览器访问 `http://localhost:5173`，后端本地端口为 `18081`；前端统一通过 `/api` 代理访问后端。
+
+### 本机专属 Redis
+
+未设置 `REDIS_HOST`、`REDIS_PORT`、`REDIS_PASSWORD` 时，双击启动会在后端编译成功后调用 [Redis 管理脚本](scripts/redis.ps1)。程序位置优先使用 `SCAFFOLD_REDIS_BIN`，其次查找本机已有工具目录和 Path。项目使用 [独立配置](config/redis.local.conf)，Redis 只监听本机 16379。端口占用且无法核对进程归属时，脚本会提示并停止。
+
+从 PowerShell 手动启动时，在项目根目录执行 `& .\scripts\redis.ps1`，再在**同一个窗口**按上方步骤启动 Java。停止后端后，回到根目录执行 `& .\scripts\redis.ps1 -Stop` 保存并停止本项目 Redis。外部 Redis 由提供者管理。如果已经设置以上三个 Redis 连接变量中的任何一项，启动脚本将按外部服务处理，请确认连接参数确实属于本项目。
+
+本机数据、日志、随机密码和进程记录在 `runtime/redis`。不要将这个目录复制给新项目，也不要作为缓存删除。Redis 保存部分个人资料和偏好。使用其他电脑时请重新初始化专属实例。
 
 ### 首次使用与登录
 
@@ -106,6 +117,10 @@ Bark 是可选项。在服务端设置独立的环境变量 `BARK_MASTER_KEY`（
 后台按 Ctrl + K（Mac 用 ⌘ + K）打开命令面板，输入问号进入问答。收藏和最近访问在本机按账号分别保存，展示前按当前可见菜单过滤。原有全浏览器共用的最近访问记录没有账号信息，保留原值并从新记录开始显示。
 
 复用组件、接入下拉菜单和浮层时，见[前端说明](scaffold-vue/README.md)。拉取新版本后在前端目录按锁文件安装依赖，已有开发服务需在更新依赖后重新加载。
+
+## 空白业务数据起步
+
+新库按 V1 至 V4 顺序完整导入即可。V2 只写入内置超级管理员角色、菜单和权限关联、字典及默认外观。用户、部门、岗位和生成器配置均留空，首次通过本机页面创建管理员。已有库不要重跑初始化，更新脚本不会删除已有数据。
 
 ## 新业务模块
 

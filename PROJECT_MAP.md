@@ -6,13 +6,14 @@
 
 | 端 | 路径 | 技术栈 | 本地入口 | 来源 |
 | --- | --- | --- | --- | --- |
-| 后端 | `scaffold-system` | Java 17+、Spring Boot 3.5、MyBatis、MySQL、Redis、JWT | `8080`，接口前缀 `/api` | 已确认 |
+| 后端 | `scaffold-system` | Java 17+、Spring Boot 3.5、MyBatis、MySQL、Redis、JWT | `18081`，接口前缀 `/api` | 已确认 |
 | 管理后台 | `scaffold-vue` | Vue 3、TypeScript、Vite、Vue Router、GSAP、Floating UI，自有组件 | `5173`，开发代理 `/api` | 已确认 |
 
 - Maven 模块：`scaffold-common`、`scaffold-framework`、`scaffold-system`、`scaffold-generator`、`scaffold-admin`。
 - 包名前缀：`com.scaffold`；启动类：`scaffold-system/scaffold-admin/src/main/java/com/scaffold/admin/ScaffoldAdminApplication.java`。
 - 配置：`scaffold-system/scaffold-admin/src/main/resources/application.yml`、`application-dev.yml`；前端代理：`scaffold-vue/vite.config.ts`。
-- 数据库初始化依次使用 `scaffold-system/sql/V1__init_schema.sql`、`V2__seed_data.sql`、`V3__access.sql`、`V4__auth_factor.sql`。开发工具为 `scaffold-admin/src/main/java/com/scaffold/admin/util/DbInit.java`。
+- 数据库初始化依次使用 `scaffold-system/sql/V1__init_schema.sql`、`V2__system_defaults.sql`、`V3__access.sql`、`V4__auth_factor.sql`。开发工具为 `scaffold-admin/src/main/java/com/scaffold/admin/util/DbInit.java`。
+- 本机 Redis 由 `启动.bat` → `scripts/redis.ps1` → `config/redis.local.conf` 启动。默认回环端口 16379，运行文件在 `runtime/redis`。指定外部 Redis 连接变量时跳过本机托管。
 - 入口规范：`README.md`、`AGENTS.md`、`DESIGN.md`；建筑与工作流已移除。
 
 ## 二、业务术语词典
