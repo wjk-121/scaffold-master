@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
 
 /**
  * 环境检查专用。由 JDK 直接运行源码，复用 Maven 已下载的 MySQL 驱动。
- * 只返回固定状态、版本数字和模板字段名。连接参数及数据库的原始报错都不回显。
+ * 常规检查只返回固定状态、版本数字和模板字段名。身份模式只向父进程返回安装摘要。
  */
 class CheckDatabase {
     // 按当前 V1、V3、V4 建表脚本的一行一个字段格式读取，永远不向数据库提交文件内容。
@@ -50,6 +50,26 @@ class CheckDatabase {
                     + "/" + System.getenv("DB_NAME");
             try (var db = DriverManager.getConnection(url, props); var query = db.createStatement()) {
                 db.setReadOnly(true);
+                // V3 已记录库名和服务器编号。先和当前连接核对，再给本机登记使用。
+                // 不读取管理员账号，不把原始服务器编号放入日志，也不修改旧库的表结构。
+                if (args.length > 0) {
+                    try (var rows = query.executeQuery("SELECT SHA2(CONCAT(LOWER(server_id), ':', db_name), 256) "
+                            + "FROM sys_installation WHERE id=1 AND db_name=DATABASE() AND server_id=@@server_uuid")) {
+                        if (!rows.next()) {
+                            System.out.println("WRONG_INSTANCE");
+                            return;
+                        }
+                        String identity = rows.getString(1);
+                        if ("--identity".equals(args[0])) {
+                            System.out.println("IDENTITY " + identity);
+                            return;
+                        }
+                        if (!args[0].equalsIgnoreCase(identity)) {
+                            System.out.println("WRONG_INSTANCE");
+                            return;
+                        }
+                    }
+                }
                 var meta = db.getMetaData();
                 System.out.println("VERSION " + meta.getDatabaseMajorVersion() + "." + meta.getDatabaseMinorVersion());
 

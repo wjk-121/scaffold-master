@@ -37,35 +37,6 @@ function Test-ProjectFiles([string[]]$Paths) {
 }
 # 输出结束。
 
-# 外部检查开始。仅在指定的检查进程中注入需要的连接参数。原始错误可能包含账号，不直接输出。
-# 同时接收两个输出流并设置最长等待时间。超时只结束自己刚创建的检查工具。
-function Invoke-Probe([string]$Program, [string]$Arguments, [hashtable]$Variables, [int]$Timeout = 10000) {
-    $process = New-Object Diagnostics.Process
-    try {
-        $info = $process.StartInfo
-        $info.FileName = $Program
-        $info.Arguments = $Arguments
-        $info.WorkingDirectory = $root
-        $info.UseShellExecute = $false
-        $info.CreateNoWindow = $true
-        $info.RedirectStandardOutput = $true
-        $info.RedirectStandardError = $true
-        foreach ($key in $Variables.Keys) { $info.EnvironmentVariables[$key] = $Variables[$key] }
-        [void]$process.Start()
-        $output = $process.StandardOutput.ReadToEndAsync()
-        $errors = $process.StandardError.ReadToEndAsync()
-        if (!$process.WaitForExit($Timeout)) {
-            $process.Kill()
-            throw '检查工具超时。'
-        }
-        if ($process.ExitCode -ne 0) { throw '检查工具返回错误。' }
-        # java -version 通常写到标准错误流，javac 可能写到标准输出。只在查版本时合并，
-        # 由调用方提取版本号，数据库与 Redis 的原始错误仍不返回。
-        if ($Arguments -eq '-version') { return ($output.Result + [Environment]::NewLine + $errors.Result).Trim() }
-        return $output.Result.Trim()
-    } finally { $process.Dispose() }
-}
-# 外部检查结束。
 
 # 统一配置开始。文件格式无法解析时不能猜测地址。能读取的配置则按字段分组，互不影响。
 Write-Host '============ 通用后台管理系统 · 环境检查 ============' -ForegroundColor Cyan
@@ -85,6 +56,16 @@ foreach ($name in ($privateNames + @('Path','JAVA_HOME','SCAFFOLD_REDIS_BIN'))) 
 }
 try {
     Set-Location -LiteralPath $root
+    # 独立环境检查含在线连接。先按本次实际配置核对目录和已有登记，身份冲突时仍允许其余本机检查。
+    $identity = $null
+    if (!$preflight) {
+        try {
+            . (Join-Path $PSScriptRoot 'project-identity.ps1')
+            $identity = Get-ProjectOverview $root $config
+            if ($identity.Blocked) { Show-Result '异常' $identity.Description }
+        } catch { Show-Result '异常' '身份检查不可用，已阻止在线连接。请核对 scripts/project-identity.ps1。' }
+    }
+    $offline = $preflight -or !$identity -or $identity.Blocked -or ($identity.Marker -and !$identity.Database)
     foreach ($name in $privateNames) {
         [Environment]::SetEnvironmentVariable($name, $null, 'Process')
     }
@@ -210,9 +191,9 @@ try {
     Invoke-Section '[04] MySQL 服务、数据库和表结构' {
         Test-ProjectFiles @('scaffold-system\sql\V1__init_schema.sql','scaffold-system\sql\V2__system_defaults.sql',
             'scaffold-system\sql\V3__access.sql','scaffold-system\sql\V4__auth_factor.sql')
-        # 初始化还没有确认资源归属。只核对仓库内的文件，不向配置中的目标发起连接。
-        if ($preflight) {
-            Show-Result '已跳过' '项目身份尚未核实，未连接 MySQL，未检查数据库内容。'
+        if ($offline) {
+            if ($preflight) { Show-Result '已跳过' '本机预检不连接 MySQL，未检查数据库内容。' }
+            else { Show-Result '未验' '请先通过首次初始化核对项目身份和数据库绑定，未连接 MySQL。' }
             return
         }
         if (!$config.Count -or ($problems.Keys -match '^DB_') -or ($problems.ports -and $config.DB_PORT -in $config.FRONTEND_PORT,$config.BACKEND_PORT,$config.REDIS_PORT)) {
@@ -234,10 +215,7 @@ try {
             return
         }
         # 从常用 Maven 缓存选取已下载的数字版本驱动，不下载软件，不调用数据库初始化工具。
-        $repository = Join-Path $env:USERPROFILE '.m2\repository\com\mysql\mysql-connector-j'
-        $driver = Get-ChildItem -LiteralPath $repository -File -Recurse -Filter 'mysql-connector-j-*.jar' -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -match '^mysql-connector-j-\d+\.\d+\.\d+\.jar$' -and $_.Directory.Name -match '^\d+\.\d+\.\d+$' } |
-            Sort-Object { [version]$_.Directory.Name } -Descending | Select-Object -First 1
+        $driver = Get-MySqlDriver
         if (!$driver) {
             Show-Result '未验' '默认 Maven 缓存中没有 MySQL 驱动。请先准备后端依赖，再检查数据库。'
             return
@@ -246,6 +224,7 @@ try {
         foreach ($key in 'DB_HOST','DB_PORT','DB_NAME','DB_USERNAME','DB_PASSWORD','DB_TIMEZONE') { $dbEnv[$key] = $config[$key] }
         try {
             $argsText = '-Dfile.encoding=UTF-8 --class-path "' + $driver.FullName + '" scripts\CheckDatabase.java'
+            if ($identity.Database) { $argsText += ' ' + $identity.Database }
             $result = Invoke-Probe $tools['java.exe'] $argsText $dbEnv 20000
         } catch {
             Show-Result '未验' '数据库检查程序无法运行或超时，请核对 JDK、MySQL 驱动及 scripts/CheckDatabase.java。'
@@ -275,9 +254,10 @@ try {
     }
 
     Invoke-Section '[05] Redis 服务和持久化配置' {
-        if ($preflight) {
+        if ($offline) {
             Test-ProjectFiles @('config\redis.local.conf')
-            Show-Result '已跳过' '项目身份尚未核实，未访问 Redis 实例或密码文件。'
+            if ($preflight) { Show-Result '已跳过' '本机预检不访问 Redis 实例或密码文件。' }
+            else { Show-Result '未验' '项目身份待核对，未访问 Redis。' }
             return
         }
         if (!$config.Count -or ($problems.Keys -match '^(LOCAL_)?REDIS_') -or ($problems.ports -and $config.REDIS_PORT -in $config.FRONTEND_PORT,$config.BACKEND_PORT,$config.DB_PORT)) {

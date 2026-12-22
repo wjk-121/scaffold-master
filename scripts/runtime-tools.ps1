@@ -44,3 +44,45 @@ function Test-ServicePort([string]$Address, [int]$Port) {
     catch { return $false }
     finally { $client.Dispose() }
 }
+
+# 外部检查开始。仅在指定的检查进程中注入需要的连接参数。原始错误可能包含账号，不直接输出。
+# 同时接收两个输出流并设置最长等待时间。超时只结束自己刚创建的检查工具。
+function Invoke-Probe([string]$Program, [string]$Arguments, [hashtable]$Variables, [int]$Timeout = 10000, [string]$WorkingDirectory = $root) {
+    $process = New-Object Diagnostics.Process
+    try {
+        $info = $process.StartInfo
+        $info.FileName = $Program
+        $info.Arguments = $Arguments
+        $info.WorkingDirectory = $WorkingDirectory
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        # 从初始化菜单单独调用时也要隔离终端已有的密钥，再按本次检查需要传入参数。
+        foreach ($name in 'DB_USERNAME','DB_PASSWORD','JWT_SECRET','MFA_MASTER_KEY','BARK_MASTER_KEY','REDIS_PASSWORD','REDISCLI_AUTH','MYSQL_PWD') {
+            $info.EnvironmentVariables.Remove($name)
+        }
+        foreach ($key in $Variables.Keys) { $info.EnvironmentVariables[$key] = $Variables[$key] }
+        [void]$process.Start()
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.ReadToEndAsync()
+        if (!$process.WaitForExit($Timeout)) {
+            $process.Kill()
+            throw '检查工具超时。'
+        }
+        if ($process.ExitCode -ne 0) { throw '检查工具返回错误。' }
+        # java -version 通常写到标准错误流，javac 可能写到标准输出。只在查版本时合并，
+        # 由调用方提取版本号，数据库与 Redis 的原始错误仍不返回。
+        if ($Arguments -eq '-version') { return ($output.Result + [Environment]::NewLine + $errors.Result).Trim() }
+        return $output.Result.Trim()
+    } finally { $process.Dispose() }
+}
+# 外部检查结束
+
+# 检查和身份登记都只用本机已缓存的驱动，不触发下载。
+function Get-MySqlDriver {
+    $repository = Join-Path $env:USERPROFILE '.m2\repository\com\mysql\mysql-connector-j'
+    return Get-ChildItem -LiteralPath $repository -File -Recurse -Filter 'mysql-connector-j-*.jar' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match '^mysql-connector-j-\d+\.\d+\.\d+\.jar$' -and $_.Directory.Name -match '^\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]$_.Directory.Name } -Descending | Select-Object -First 1
+}

@@ -1,4 +1,4 @@
-﻿# 首次初始化主入口。当前批次只有预览和只读预检，任何入口都不能启动写入步骤。
+﻿# 首次初始化主入口。常规预检始终只读。只有单独选择身份操作并确认后才允许登记。
 [CmdletBinding(DefaultParameterSetName='Interactive')]
 param(
     [Parameter(ParameterSetName='Preview')][switch]$PreviewOnly,
@@ -14,62 +14,21 @@ if ($Usage) {
 if (![Console]::IsOutputRedirected) { $Host.UI.RawUI.WindowTitle = '通用后台管理系统 - 首次初始化' }
 $root = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 
-# 项目概况开始。这里只读本地线索，不能仅凭配置或一份旧记录判断数据库归属。
-function Get-ProjectOverview {
-    $local = Test-Path -LiteralPath (Join-Path $root 'config\local.env')
-    $runtime = Test-Path -LiteralPath (Join-Path $root 'runtime')
-    $record = Join-Path $root 'runtime\initialization.json'
-    $hasOverrides = $env:DB_USERNAME -or $env:DB_PASSWORD -or $env:JWT_SECRET -or
-                    $env:MFA_MASTER_KEY -or $env:BARK_MASTER_KEY -or $env:REDIS_PASSWORD
-    $overview = @{
-        Fresh = $false
-        Blocked = $false
-        Description = ''
-        Config = if ($local) { '已发现 config/local.env' } else { '未发现 config/local.env' }
-    }
-    if (!(Test-Path -LiteralPath $record)) {
-        if ($local -or $hasOverrides) {
-            $overview.Description = '检测到已有配置，尚无初始化记录。请保留原有配置和密钥。'
-        } elseif ($runtime) {
-            $overview.Description = '已有运行目录，缺少本机配置和初始化记录。请先核对原项目。'
-            $overview.Blocked = $true
-        } else {
-            $overview.Description = '未发现本机配置或运行记录，按首次准备检查。尚未确认项目身份。'
-            $overview.Fresh = $true
-        }
-        return $overview
-    }
+# 预览、预检和登记共用一份身份判断，避免菜单里各自猜测项目归属。
+. (Join-Path $PSScriptRoot 'runtime-tools.ps1')
+. (Join-Path $PSScriptRoot 'project-identity.ps1')
 
-    # 记录格式沿用执行计划中的示例。只读状态和目录，不输出原文，也不跟随记录中的路径访问其他项目。
-    try {
-        $file = Get-Item -LiteralPath $record -Force
-        if ($file.PSIsContainer -or $file.Length -gt 1MB) { throw '记录格式异常' }
-        $json = [IO.File]::ReadAllText($record, [Text.UTF8Encoding]::new($false, $true))
-        if (!$json.TrimStart().StartsWith('{')) { throw '记录应为单个对象' }
-        $data = ConvertFrom-Json -InputObject $json
-        foreach ($field in 'projectId','projectInstanceId','projectRoot','status') {
-            if ($data.$field -isnot [string] -or [string]::IsNullOrWhiteSpace($data.$field)) { throw '记录不完整' }
-        }
-        if ($data.projectRoot -notmatch '^(?:[A-Za-z]:[\\/]|\\\\)') { throw '记录路径不完整' }
-        if ([IO.Path]::GetFullPath($data.projectRoot).TrimEnd([char[]]'\/') -ne $root.TrimEnd([char[]]'\/')) {
-            $overview.Description = '记录中的项目位置与当前目录不同，可能是复制或迁移。请先核对项目来源。'
-            $overview.Blocked = $true
-        } elseif ($data.status -ne 'completed') {
-            $overview.Description = '已有初始化记录，未确认完成。请保留现场，核对上次执行结果。'
-            $overview.Blocked = $true
-        } elseif (!$local -and !$hasOverrides) {
-            $overview.Description = '记录显示曾完成初始化，但本机配置缺失。请先找回原配置和密钥。'
-            $overview.Blocked = $true
-        } else {
-            $overview.Description = '记录显示曾完成初始化，目录一致。当前资源仍待核实。'
-        }
-    } catch {
-        $overview.Description = '无法读取或识别 runtime/initialization.json。请保留原文件，核对格式和权限。'
-        $overview.Blocked = $true
+function Invoke-IdentityInspection([hashtable]$Overview) {
+    $current = Get-ProjectOverview $Overview.Root
+    Write-Host $current.Description
+    if ($current.Blocked -or $current.Action -ne $Overview.Action -or
+        $current.Marker.projectInstanceId -ne $Overview.Marker.projectInstanceId -or $current.Target -ne $Overview.Target) {
+        Write-Host '请核对项目线索，再重新预览。' -ForegroundColor Red
+        return '失败'
     }
-    return $overview
+    if ($current.Marker) { return '已复用' }
+    return '已完成'
 }
-# 项目概况结束。
 
 # 步骤接入开始。每个处理函数接收同一份项目概况，只返回一个步骤状态。详细检查项单独计数。
 function Invoke-LocalInspection([hashtable]$Overview) {
@@ -93,7 +52,7 @@ function Invoke-LocalInspection([hashtable]$Overview) {
 # 预览与执行共用同一张步骤表。接入新步骤时指定处理函数，正式写入还需单独开放确认流程。
 $steps = @(
     @{ Name='检查项目文件和本机环境'; Phase='只检查'; Handler=${function:Invoke-LocalInspection} }
-    @{ Name='识别项目身份和运行状态'; Phase='只检查' }
+    @{ Name='识别项目身份和运行状态'; Phase='只检查'; Handler=${function:Invoke-IdentityInspection} }
     @{ Name='检查端口和项目资源';     Phase='只检查' }
     @{ Name='准备公共运行工具';       Phase='正式写入' }
     @{ Name='准备独立 Conda 环境';    Phase='正式写入' }
@@ -115,23 +74,32 @@ function Show-InitializationPlan([hashtable]$Overview) {
     Write-Host "项目文件夹  $(Split-Path -Leaf $root)"
     Write-Host "项目目录    $root"
     Write-Host "本机配置    $($Overview.Config)"
+    Write-Host "运行目录    $($Overview.Runtime)"
+    Write-Host "源码来源    $($Overview.Source)"
+    if ($Overview.Marker) {
+        Write-Host "项目标识    $($Overview.ProjectId)"
+        Write-Host "唯一编号    $($Overview.Marker.projectInstanceId)"
+        Write-Host "首次目录    $($Overview.Marker.firstRoot)"
+        if ($Overview.Registration) { Write-Host "登记目录    $($Overview.Registration.projectRoot)" }
+    }
+    if ($Overview.Database) { Write-Host '数据库      有安装摘要，本次预览未连接核实。' }
     $color = if ($Overview.Blocked) { 'Red' } else { 'Yellow' }
     Write-Host "当前状态    $($Overview.Description)" -ForegroundColor $color
     Write-Host ''
-    Write-Host '执行预览    T00-08-01 仅开放只读预检，正式写入未开放。' -ForegroundColor Cyan
+    Write-Host '执行预览    T00-08-02 开放前两步只读预检。身份登记需单独选择并确认。' -ForegroundColor Cyan
     foreach ($step in $steps) {
         $state = if (!$step.Handler) { '未接入' } elseif ($step.Phase -ne '只检查') { '未开放' }
                  elseif ($Overview.Blocked) { '已阻止' } else { '待检查' }
         Write-Host "$($step.Number) [$state] $($step.Name)（$($step.Phase)）"
     }
-    Write-Host '复用 T00-07 的本地检查，不连接 MySQL 或 Redis，不安装、不写入项目、不启停服务。'
+    Write-Host '普通预检不连接 MySQL 或 Redis，不安装、不写入项目、不启停服务。'
 }
 
 # 执行流程开始。预览后才允许调用检查函数，取消或出现异常都不进入后续步骤。
 function Invoke-Initialization {
-    $overview = Get-ProjectOverview
+    $overview = Get-ProjectOverview $root
     Show-InitializationPlan $overview
-    if ($overview.Blocked) {
+    if ($overview.Blocked -and ($overview.Action -ne 'Move' -or $PreviewOnly -or $CheckOnly)) {
         Write-Host '已停止，未执行预检。请先核对上述项目记录，再重新打开。' -ForegroundColor Red
         return 1
     }
@@ -140,14 +108,19 @@ function Invoke-Initialization {
         return 0
     }
     if (!$CheckOnly) {
+        $actions = @{Register='登记本项目身份'; Bind='核验并绑定现有数据库'; Verify='只读核验已登记的数据库'; Move='确认同机迁移并更新登记目录'}
+        if (!$overview.Blocked) { Write-Host '1  只读预检，不登记身份。' }
+        if ($overview.Action) { Write-Host "2  $($actions[$overview.Action])。先显示操作范围，再确认。" }
         do {
-            $choice = Read-Host '输入 1 执行只读预检，输入 0 或直接回车取消'
+            $choice = Read-Host '请选择上述编号，输入 0 或直接回车取消'
             if (!$choice -or $choice -eq '0') {
                 Write-Host '已取消，未执行预检。'
                 return 4
             }
-            if ($choice -ne '1') { Write-Host '请输入 1 或 0。' -ForegroundColor Yellow }
-        } until ($choice -eq '1')
+            if ($choice -eq '2' -and $overview.Action) { return Invoke-IdentityAction $overview }
+            if ($choice -eq '1' -and !$overview.Blocked) { break }
+            Write-Host '请选择已显示的编号。' -ForegroundColor Yellow
+        } while ($true)
     }
 
     $totals = @{ '已完成'=0; '已复用'=0; '已跳过'=0; '待准备'=0; '未验'=0; '失败'=0; '未接入'=0 }

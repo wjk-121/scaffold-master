@@ -6,8 +6,9 @@ title 通用后台管理系统 - 启动
 rem 使用脚本所在目录，双击或从其他路径调用都能找到项目。脚本正文按 UTF-8 读取。
 set "SCAFFOLD_LAUNCHER=%~f0"
 powershell.exe -NoLogo -NoProfile -Command "$src=[IO.File]::ReadAllText($env:SCAFFOLD_LAUNCHER); & ([scriptblock]::Create(($src -split '(?m)^# POWERSHELL_START',2)[1]))"
+set "result=%errorlevel%"
 if errorlevel 1 pause
-exit /b
+exit /b %result%
 # POWERSHELL_START
 $ErrorActionPreference = 'Stop'
 
@@ -46,6 +47,14 @@ if (Test-ServicePort $frontHost $port) {
 }
 $missing = @()
 Set-BackendToolPath
+# 先核对项目目录，已登记项目还要比对安装身份。冲突时不安装依赖、不启动 Redis 或后端。
+. ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $root 'scripts\project-identity.ps1'))))
+try { Assert-ProjectLaunch $root.Path $settings }
+catch {
+    # 身份保护主动停止时只显示处理建议，避免把脚本堆栈当成启动故障。
+    Write-Host $_.Exception.Message -ForegroundColor Yellow
+    exit 1
+}
 # 固定本次使用的实际路径，避免换工作目录或临时加入前端工具后选中另一套程序。
 $java = Get-BackendToolPath 'java.exe'
 $maven = Get-BackendToolPath 'mvn.cmd'
