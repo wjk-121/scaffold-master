@@ -92,7 +92,7 @@ function Get-ProjectOverview([string]$ProjectRoot, [hashtable]$Settings) {
         if (Test-Path -LiteralPath $runtime) {
             $folder = Get-Item -LiteralPath $runtime -Force
             if (!$folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '运行目录异常' }
-            $hasData = @(Get-ChildItem -LiteralPath $runtime -Force | Where-Object Name -ne 'project-identity.json').Count -gt 0
+            $hasData = @(Get-ChildItem -LiteralPath $runtime -Force | Where-Object { $_.Name -notin 'project-identity.json','progress.json','dependencies.json','initialization.log' }).Count -gt 0
             $view.Runtime = if ($hasData) { '发现运行数据或历史记录' } else { '已有目录，无其他运行数据' }
         }
         $view.Registry = @(Get-ProjectRegistrations $view.Directory)
@@ -123,7 +123,7 @@ function Get-ProjectOverview([string]$ProjectRoot, [hashtable]$Settings) {
             $view.Registration = $row
             if ($row.projectId -cne $marker.projectId -or $row.firstRoot -ne $marker.firstRoot -or
                 ($history -and ($history.projectInstanceId -ne $marker.projectInstanceId -or
-                 $history.projectId -cne $marker.projectId -or $history.projectRoot -notin $row.firstRoot,$row.projectRoot))) {
+                 $history.projectId -cne $marker.projectId -or $history.projectRoot -notin $row.firstRoot,$row.projectRoot -and $history.format -ne 'scaffold-1'))) {
                 $view.Description = '项目编号、首次目录或历史记录与本机登记不一致，请核对来源。'
                 return $view
             }
@@ -175,7 +175,7 @@ function Get-ProjectOverview([string]$ProjectRoot, [hashtable]$Settings) {
                 $view.Description = '无法可靠核对原磁盘，请先确认原目录是否可用。'
             } elseif (Test-Path -LiteralPath $oldRoot) {
                 $view.Description = '疑似复制副本，原目录仍存在。请确认是否要创建独立新项目，使用不含配置和运行数据的干净源码。'
-            } elseif ($view.Registration -and !$history -and ($hasConfig -or !$hasData)) {
+            } elseif ($view.Registration -and (!$history -or $history.format -eq 'scaffold-1') -and ($hasConfig -or !$hasData)) {
                 $view.Description = '疑似同机目录迁移，原目录未找到。请确认移动的是原项目，未确认前禁止启动。'
                 $view.Action = 'Move'
             } else {
@@ -219,7 +219,9 @@ function Get-InstallationIdentity([string]$ProjectRoot, [hashtable]$Settings) {
     $driver = Get-MySqlDriver
     $java = Get-BackendToolPath 'java.exe'
     if (!$java -or !$driver) { throw '需要 JDK 17+ 和已缓存的 MySQL 驱动。' }
-    $variables = @{}
+    $variables = @{DB_PROJECT_INSTANCE=''}
+    $file = Join-Path $ProjectRoot 'runtime\project-identity.json'
+    if (Test-Path -LiteralPath $file) { $variables.DB_PROJECT_INSTANCE = (Read-ProjectRecord $file).projectInstanceId }
     foreach ($key in 'DB_HOST','DB_PORT','DB_NAME','DB_USERNAME','DB_PASSWORD','DB_TIMEZONE') { $variables[$key] = $Settings[$key] }
     $arguments = '-Dfile.encoding=UTF-8 --class-path "' + $driver.FullName + '" scripts\CheckDatabase.java --identity'
     $reply = Invoke-Probe $java $arguments $variables 20000 $ProjectRoot
@@ -236,6 +238,13 @@ function Assert-ProjectLaunch([string]$ProjectRoot, [hashtable]$Settings) {
         Write-Host '确认这是原项目才可连接原数据库。复制副本请取消。可在首次初始化中登记，之后免除此提示。'
         if ((Read-Host '输入大写 YES 仅允许本次启动，其他输入取消') -cne 'YES') { throw '已取消，未连接数据库。' }
         return
+    }
+    $progress=Join-Path $ProjectRoot 'runtime\progress.json'
+    if (Test-Path -LiteralPath $progress) {
+        $last=Read-ProjectRecord $progress
+        if ($last.projectInstanceId -ne $view.Marker.projectInstanceId -or ($last.step -eq 9 -and $last.status -in 'running','failed')) {
+            throw '数据库步骤可能中断，请先通过首次初始化复核迁移状态。'
+        }
     }
     if (!$view.Database) { throw '当前身份尚未绑定数据库。请先通过首次初始化核验原库。' }
     try { $actual = Get-InstallationIdentity $ProjectRoot $Settings }
@@ -263,11 +272,28 @@ function Save-ProjectRecord([string]$File, $Record, [switch]$Update) {
     }
 }
 
+function New-ProjectMarker($view,$projectId,$database,$resources) {
+    $id = [guid]::NewGuid().ToString('N')
+    $marker = [ordered]@{version=1; projectId=$projectId; projectInstanceId=$id; firstRoot=$view.Root}
+    $row = [ordered]@{version=1; projectId=$projectId; projectInstanceId=$id; firstRoot=$view.Root
+        projectRoot=$view.Root; databaseTarget=$view.Target; databaseIdentity=$database}
+    if ($resources) { $row.resources=$resources }
+    $entry = Join-Path $view.Directory "$id.json"
+    Save-ProjectRecord $entry $row
+    try { Save-ProjectRecord $view.File $marker }
+    catch {
+        # 只撤销刚刚新建的唯一编号，不删除已有项目文件。
+        [IO.File]::Delete($entry)
+        throw
+    }
+    return $id
+}
+
 function Invoke-IdentityAction([hashtable]$Overview) {
     $action = $Overview.Action
     $projectId = $Overview.ProjectId
     if ($action -eq 'Register') {
-        $projectId = Read-Host '项目英文标识用于区分业务，例如 warehouse。小写字母开头，可含数字和下划线，最多 63 位。回车取消'
+        $projectId = Read-SetupInput '项目英文标识用于区分业务，例如 warehouse。小写字母开头，可含数字和下划线，最多 63 位。回车取消'
         if (!$projectId) { return 4 }
         if ($projectId -cnotmatch '^[a-z][a-z0-9_]{0,62}\z') {
             Write-Host '英文标识格式不符，本次未登记。' -ForegroundColor Red
@@ -293,7 +319,7 @@ function Invoke-IdentityAction([hashtable]$Overview) {
         Write-Host "将只读连接 MySQL    $($config.DB_HOST)  端口 $($config.DB_PORT)  数据库 $($config.DB_NAME)"
     } else { Write-Host '本次不连接数据库。' }
     Write-Host '不会改动 Git 地址、业务数据或 Redis。只有输入大写 YES 才继续，其他输入均取消。' -ForegroundColor Yellow
-    if ((Read-Host '确认操作') -cne 'YES') { Write-Host '已取消。'; return 4 }
+    if ((Read-SetupInput '确认操作') -cne 'YES') { Write-Host '已取消。'; return 4 }
 
     # 两个不同项目可以同时预览，但不能同时抢占同一个英文标识或数据库。拿锁后重新读取最新记录。
     $guard = [Threading.Mutex]::new($false,'Global\ScaffoldMasterIdentityRegistration')
@@ -332,18 +358,7 @@ function Invoke-IdentityAction([hashtable]$Overview) {
         }
 
         if ($action -eq 'Register') {
-            $id = [guid]::NewGuid().ToString('N')
-            $marker = [ordered]@{version=1; projectId=$projectId; projectInstanceId=$id; firstRoot=$view.Root}
-            $row = [ordered]@{version=1; projectId=$projectId; projectInstanceId=$id; firstRoot=$view.Root
-                projectRoot=$view.Root; databaseTarget=$view.Target; databaseIdentity=$database}
-            $entry = Join-Path $view.Directory "$id.json"
-            Save-ProjectRecord $entry $row
-            try { Save-ProjectRecord $view.File $marker }
-            catch {
-                # 只撤销刚刚新建的唯一编号，不删除已有项目文件。
-                [IO.File]::Delete($entry)
-                throw
-            }
+            $id = New-ProjectMarker $view $projectId $database $null
             Write-Host "已登记项目，唯一编号 $id" -ForegroundColor Green
         } else {
             $row = $view.Registration

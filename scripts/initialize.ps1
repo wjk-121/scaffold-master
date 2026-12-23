@@ -1,4 +1,4 @@
-﻿# 首次初始化主入口。常规预检始终只读。只有单独选择身份操作并确认后才允许登记。
+﻿# 首次初始化主入口。常规预检始终只读。只有选择登记或完整准备并确认后才写入。
 [CmdletBinding(DefaultParameterSetName='Interactive')]
 param(
     [Parameter(ParameterSetName='Preview')][switch]$PreviewOnly,
@@ -13,6 +13,12 @@ if ($Usage) {
 }
 if (![Console]::IsOutputRedirected) { $Host.UI.RawUI.WindowTitle = '通用后台管理系统 - 首次初始化' }
 $root = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
+
+# 同一次管道调用只使用一个输入缓冲区，避免预读后续密码及确认内容。
+function Read-SetupInput([string]$Prompt) {
+    if ([Console]::IsInputRedirected) { Write-Host $Prompt; return [Console]::ReadLine() }
+    return Read-Host $Prompt
+}
 
 # 预览、预检和登记共用一份身份判断，避免菜单里各自猜测项目归属。
 . (Join-Path $PSScriptRoot 'runtime-tools.ps1')
@@ -48,6 +54,13 @@ function Invoke-LocalInspection([hashtable]$Overview) {
     if ($counts['待准备']) { return '待准备' }
     return '已完成'
 }
+
+. (Join-Path $PSScriptRoot 'project-resources.ps1')
+. (Join-Path $PSScriptRoot 'prepare-tools.ps1')
+. (Join-Path $PSScriptRoot 'prepare-dependencies.ps1')
+. (Join-Path $PSScriptRoot 'initialize-config.ps1')
+. (Join-Path $PSScriptRoot 'initialize-database.ps1')
+. (Join-Path $PSScriptRoot 'runtime-state.ps1')
 
 # 预览与执行共用同一张步骤表。接入新步骤时指定处理函数，正式写入还需单独开放确认流程。
 $steps = @(
@@ -86,9 +99,9 @@ function Show-InitializationPlan([hashtable]$Overview) {
     $color = if ($Overview.Blocked) { 'Red' } else { 'Yellow' }
     Write-Host "当前状态    $($Overview.Description)" -ForegroundColor $color
     Write-Host ''
-    Write-Host '执行预览    T00-08-02 开放前两步只读预检。身份登记需单独选择并确认。' -ForegroundColor Cyan
+    Write-Host '执行预览    普通预检只执行前两步，完整准备需另行确认。' -ForegroundColor Cyan
     foreach ($step in $steps) {
-        $state = if (!$step.Handler) { '未接入' } elseif ($step.Phase -ne '只检查') { '未开放' }
+        $state = if (!$step.Handler) { '完整准备' } elseif ($step.Phase -ne '只检查') { '未开放' }
                  elseif ($Overview.Blocked) { '已阻止' } else { '待检查' }
         Write-Host "$($step.Number) [$state] $($step.Name)（$($step.Phase)）"
     }
@@ -110,13 +123,15 @@ function Invoke-Initialization {
     if (!$CheckOnly) {
         $actions = @{Register='登记本项目身份'; Bind='核验并绑定现有数据库'; Verify='只读核验已登记的数据库'; Move='确认同机迁移并更新登记目录'}
         if (!$overview.Blocked) { Write-Host '1  只读预检，不登记身份。' }
+        if (!$overview.Blocked) { Write-Host '3  完整准备或恢复。先预览资源，再确认写入。' }
         if ($overview.Action) { Write-Host "2  $($actions[$overview.Action])。先显示操作范围，再确认。" }
         do {
-            $choice = Read-Host '请选择上述编号，输入 0 或直接回车取消'
+            $choice = Read-SetupInput '请选择上述编号，输入 0 或直接回车取消'
             if (!$choice -or $choice -eq '0') {
                 Write-Host '已取消，未执行预检。'
                 return 4
             }
+            if ($choice -eq '3' -and !$overview.Blocked) { return Invoke-FullSetup $overview }
             if ($choice -eq '2' -and $overview.Action) { return Invoke-IdentityAction $overview }
             if ($choice -eq '1' -and !$overview.Blocked) { break }
             Write-Host '请选择已显示的编号。' -ForegroundColor Yellow
@@ -125,7 +140,7 @@ function Invoke-Initialization {
 
     $totals = @{ '已完成'=0; '已复用'=0; '已跳过'=0; '待准备'=0; '未验'=0; '失败'=0; '未接入'=0 }
     foreach ($step in $steps) {
-        if (!$step.Handler) { $totals['未接入']++; continue }
+        if (!$step.Handler) { $totals['已跳过']++; continue }
         if ($step.Phase -ne '只检查' -or $totals['失败']) { $totals['已跳过']++; continue }
         Write-Host ''
         Write-Host "$($step.Number) 正在$($step.Name)……" -ForegroundColor Cyan
