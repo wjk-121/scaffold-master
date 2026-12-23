@@ -16,7 +16,8 @@ function Set-BackendToolPath {
     }
     if ($env:JAVA_HOME) { $env:Path = "$env:JAVA_HOME\bin;$env:Path" }
     if (Get-Command mvn.cmd -ErrorAction SilentlyContinue) { return }
-    foreach ($homeDir in @($env:MAVEN_HOME, $env:M2_HOME, 'D:\devtools\apache-maven-3.9.16')) {
+    $portable = Join-Path $env:LOCALAPPDATA 'ScaffoldMaster\tools\maven-03e2d65d4483\apache-maven-3.9.11'
+    foreach ($homeDir in @($env:MAVEN_HOME, $env:M2_HOME, 'D:\devtools\apache-maven-3.9.16',$portable)) {
         if ($homeDir -and (Test-Path -LiteralPath "$homeDir\bin\mvn.cmd")) {
             $env:Path = "$homeDir\bin;$env:Path"
             break
