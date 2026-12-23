@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 class CheckDatabase {
     // 按当前 V1、V3、V4 建表脚本的一行一个字段格式读取，永远不向数据库提交文件内容。
     // 只比较表名、字段名和基本类型。以后若改用 ALTER TABLE，需要同步调整这里的结构来源。
-    private static Map<String, String> expectedColumns() throws Exception {
+    static Map<String, String> expectedColumns() throws Exception {
         var expected = new LinkedHashMap<String, String>();
         var table = Pattern.compile("CREATE TABLE IF NOT EXISTS (\\w+) \\((.*?)\\) ENGINE=", Pattern.DOTALL);
         var column = Pattern.compile("(?m)^\\h+([a-z][a-z0-9_]*)\\h+([A-Z]+)\\b");
@@ -50,6 +50,20 @@ class CheckDatabase {
                     + "/" + System.getenv("DB_NAME");
             try (var db = DriverManager.getConnection(url, props); var query = db.createStatement()) {
                 db.setReadOnly(true);
+                // 新建库另有项目编号。即使库名和服务器相同，其他项目也不能重新绑定它。
+                boolean marked;
+                try (var rows = query.executeQuery("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='scaffold_project'")) {
+                    marked = rows.next();
+                }
+                if (marked) {
+                    try (var rows = query.executeQuery("SELECT instance_id FROM scaffold_project WHERE id=1")) {
+                        String expected = System.getenv("DB_PROJECT_INSTANCE");
+                        if (expected == null || !rows.next() || !expected.equals(rows.getString(1))) {
+                            System.out.println("WRONG_INSTANCE");
+                            return;
+                        }
+                    }
+                }
                 // V3 已记录库名和服务器编号。先和当前连接核对，再给本机登记使用。
                 // 不读取管理员账号，不把原始服务器编号放入日志，也不修改旧库的表结构。
                 if (args.length > 0) {

@@ -1,0 +1,9 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <!-- 初始化工具独立下载迁移依赖，不把自动迁移带进应用的日常启动。版本跟随当前 Spring Boot BOM。 -->
+  <groupId>com.scaffold</groupId><artifactId>local-migrations</artifactId><version>1</version>
+  <dependencies>
+    <dependency><groupId>org.flywaydb</groupId><artifactId>flyway-mysql</artifactId><version>11.7.2</version></dependency>
+    <dependency><groupId>com.mysql</groupId><artifactId>mysql-connector-j</artifactId><version>9.7.0</version></dependency>
+  </dependencies>
+</project>

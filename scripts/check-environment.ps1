@@ -220,7 +220,7 @@ try {
             Show-Result '未验' '默认 Maven 缓存中没有 MySQL 驱动。请先准备后端依赖，再检查数据库。'
             return
         }
-        $dbEnv = @{}
+        $dbEnv = @{DB_PROJECT_INSTANCE=[string]$identity.Marker.projectInstanceId}
         foreach ($key in 'DB_HOST','DB_PORT','DB_NAME','DB_USERNAME','DB_PASSWORD','DB_TIMEZONE') { $dbEnv[$key] = $config[$key] }
         try {
             $argsText = '-Dfile.encoding=UTF-8 --class-path "' + $driver.FullName + '" scripts\CheckDatabase.java'
