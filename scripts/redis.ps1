@@ -11,6 +11,7 @@ if ($Stop -and $null -ne $Inspect) { throw '检查模式不能停止服务。' }
 $data = Join-Path $ProjectRoot 'runtime\redis'
 $identity = Join-Path $data 'owner.json'
 $auth = Join-Path $data 'auth.conf'
+. (Join-Path $ProjectRoot 'scripts\runtime-process.ps1')
 
 # 双击启动时已传好端口和工具路径。手动启停也沿用同一份配置，不把数据库和业务密钥传给 Redis。
 $bin = $env:SCAFFOLD_REDIS_BIN
@@ -78,6 +79,11 @@ $listener = Get-RedisListener
 if ($listener) {
     $server = Assert-ProjectRedis $listener
 } elseif ($Stop) {
+    if ($record -and $record.directory -eq $data -and $record.processId -match '^[1-9]\d*$' -and
+        !(Get-Process -Id $record.processId -ErrorAction SilentlyContinue)) {
+        Remove-Item -LiteralPath $identity
+        Write-RunLog redis '清理已退出的 Redis 记录，保留持久化文件。'
+    } elseif ($record) { throw 'Redis 进程记录仍在，无法确认端口归属，已保留。' }
     Write-Host '本项目 Redis 未运行。'
     return
 }
@@ -116,16 +122,21 @@ if ($null -ne $Inspect) {
 
 # 服务启动开始。传入相对路径适配当前 Windows 版 Redis，数据库文件全部留在本项目。
 if (!$listener) {
-    $server = Start-Process -FilePath $exe -ArgumentList '../../config/redis.local.conf','--port',"$port" -WorkingDirectory $data -WindowStyle Hidden -PassThru
-    $started = $server.StartTime.ToUniversalTime().Ticks.ToString()
+    # 失效记录只在原目录且原进程已消失时清理。新服务的控制台输出交给统一日志过滤。
+    if ($record) {
+        if ($record.directory -ne $data -or $record.processId -notmatch '^[1-9]\d*$' -or
+            (Get-Process -Id $record.processId -ErrorAction SilentlyContinue)) { throw 'Redis 进程归属不明，已保留原记录。' }
+        Remove-Item -LiteralPath $identity
+    }
+    $record=Start-ServiceWorker redis $exe $port @{SCAFFOLD_REDIS_BIN=$bin}
+    $server=Get-Process -Id $record.processId -ErrorAction Stop
     for ($i = 0; $i -lt 15; $i++) {
-        if ($server.HasExited) { throw 'Redis 提前退出，请查看 runtime\redis\redis.log。' }
+        if ($server.HasExited) { throw 'Redis 提前退出，请查看 runtime\logs 下的 redis 日志。' }
         $listener = Get-RedisListener
         if ($listener) { break }
         Start-Sleep -Milliseconds 300
     }
     if (!$listener -or $server.HasExited -or $listener.OwningProcess -ne $server.Id) { throw "Redis 没有按预期监听本机 $port 端口。" }
-    @{processId=$server.Id; started=$started; directory=$data; port=$port} | ConvertTo-Json | Set-Content -LiteralPath $identity -Encoding UTF8
     $server = Assert-ProjectRedis $listener
 }
 # 服务启动结束。
@@ -135,12 +146,15 @@ $originalAuth = $env:REDISCLI_AUTH
 try {
     $env:REDISCLI_AUTH = $password
     $answer = & $cli -h 127.0.0.1 -p $port --raw PING
-    if ($LASTEXITCODE -ne 0 -or $answer -ne 'PONG') { throw '本项目 Redis 暂未就绪，请查看 runtime\redis\redis.log。' }
+    if ($LASTEXITCODE -ne 0 -or $answer -ne 'PONG') { throw '本项目 Redis 暂未就绪，请核对密码及 runtime\logs 下的 redis 日志。' }
     if ($Stop) {
         $server = Assert-ProjectRedis (Get-RedisListener)
+        if ($record.token -cmatch '^[a-f0-9]{32}$') { [IO.File]::WriteAllText("$data\$($record.token).stop",'stop') }
         & $cli -h 127.0.0.1 -p $port SHUTDOWN SAVE
         if (!$server.WaitForExit(15000)) { throw 'Redis 未完成保存和退出，已保留进程记录。' }
+        if (Get-RedisListener) { throw 'Redis 原端口仍被占用，请核对其他程序。' }
         Remove-Item -LiteralPath $identity
+        Write-RunLog stop "本项目 Redis 已保存并停止，端口 $port 已释放。"
         Write-Host '本项目 Redis 已停止。'
     } else {
         $env:REDIS_HOST = '127.0.0.1'
