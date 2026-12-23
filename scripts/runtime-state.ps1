@@ -1,9 +1,11 @@
 ﻿# 每次只保存固定阶段名和编号。重试时复核实际资源，不依赖上次记录直接跳过。
+. "$PSScriptRoot\runtime-log.ps1"
 function Set-ProgressState($Status) {
     if (!$context.file) { return }
     $data=@{projectInstanceId=$context.id;step=$context.step;status=$Status;time=[DateTimeOffset]::Now.ToString('o')}
     Save-ProjectRecord $context.file $data -Update:(Test-Path -LiteralPath $context.file)
-    [IO.File]::AppendAllText((Join-Path $root 'runtime\initialization.log'),"$($data.time) $($data.step) $Status"+[Environment]::NewLine)
+    $hint=if ($Status -eq 'failed') { Get-RunAdvice $reason } else { '' }
+    Write-RunLog initialization "第 $($data.step) 步 $Status $hint" -Failure:($Status -eq 'failed')
 }
 function Show-Step([int]$Index) {
     $context.step=$Index
@@ -40,6 +42,7 @@ function Invoke-FullSetup($View) {
         $plan=$view.Registration.resources
         $context.id=$view.Marker.projectInstanceId
         $context.file=Join-Path $root 'runtime\progress.json'
+        Write-Host "初始化日志  $(Get-LogFile initialization)"
         if (Test-Path -LiteralPath $context.file) {
             $prior=Read-ProjectRecord $context.file
             if ($prior.projectInstanceId -ne $context.id) { $context.file=$null; throw '进度归属不一致' }

@@ -1,6 +1,6 @@
 ﻿# Windows PowerShell 5.1 与 PowerShell 7 共用。只检查当前项目，不安装依赖、不建库、不启动或关闭服务。
 # 首次初始化传入一张空白报告表和是否为新目录的判断。单独运行时仍执行全部七组检查。
-param([hashtable]$InitializationReport)
+param([hashtable]$InitializationReport,[switch]$SaveLog,[switch]$Diagnose)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $originalDirectory = Get-Location
@@ -15,11 +15,19 @@ if ($preflight) {
     $counts['已跳过'] = 0
 }
 $tools = @{}
+. "$PSScriptRoot\runtime-process.ps1"
+if ($Diagnose) { $SaveLog=$true }
+if ($SaveLog) { Write-Host "环境检查日志  $(Get-LogFile check)" }
 
 # 输出开始。未验表示还缺检查条件，不能把“跳过”计作通过。每组失败后继续检查下一组。
 function Show-Result([string]$State, [string]$Text) {
     $colors = @{ '正常'='Green'; '提示'='Cyan'; '异常'='Red'; '未验'='Yellow'; '待准备'='Yellow'; '已跳过'='DarkCyan' }
     $counts[$State]++
+    if ($SaveLog) {
+        $failed=$State -in '异常','未验'
+        $hint=if ($failed) { Get-RunAdvice $Text } else { '' }
+        Write-RunLog check "$Title  $State $hint" -Failure:$failed
+    }
     Write-Host "  [$State] $Text" -ForegroundColor $colors[$State]
 }
 function Invoke-Section([string]$Title, [scriptblock]$Check) {
@@ -330,7 +338,7 @@ try {
                 $info = Invoke-Probe $cli "$options INFO persistence" $auth 5000
                 if ($info -match '(?m)^aof_enabled:1\r?$' -and $info -match '(?m)^aof_last_write_status:ok\r?$') {
                     Show-Result '正常' 'Redis 追加持久化已开启，最近写入状态正常。'
-                } else { Show-Result '异常' '请核对项目 Redis 的持久化状态与 redis.log。' }
+                } else { Show-Result '异常' '请核对项目 Redis 的持久化状态与 runtime/logs 中的 redis 日志。' }
             }
         } catch { Show-Result '未验' '无法读取 Redis 运行状态，请核对 INFO 权限和服务状态。' }
     }
@@ -343,7 +351,11 @@ try {
             if (!$config.Count -or $problems[$field]) { Show-Result '未验' "请先核对 $field。"; continue }
             $port = [int]$config[$field]
             if ($listeners | Where-Object { $_.Port -eq $port -and $_.Address.ToString() -in '127.0.0.1','0.0.0.0','::' }) {
-                Show-Result '异常' "$label 端口 $port 已占用。若项目已运行请勿重复启动，否则请核对占用程序或调整 $field。"
+                # 只认本目录、进程启动时间、程序及监听者均匹配的记录。检查不能顺手删除失效文件。
+                $role=if ($field -eq 'FRONTEND_PORT') { 'frontend' } else { 'backend' }
+                try { $service=Get-OwnedService $role -InspectOnly } catch { $service=$null }
+                if ($service -and $service.port -eq $port) { Show-Result '正常' "$label 端口 $port 由本项目进程占用。" }
+                else { Show-Result '异常' "$label 端口 $port 已占用。请核对程序归属或调整 $field。" }
             } elseif ($problems.ports) {
                 Show-Result '提示' "$label 端口 $port 未监听，仍需先解决配置中的端口重复。"
             } else { Show-Result '正常' "$label 端口 $port 当前可用。" }
@@ -393,6 +405,10 @@ try {
     }
     Write-Host ''
     Write-Host "检查完成    正常 $($counts['正常'])    提示 $($counts['提示'])    异常 $($counts['异常'])    未验 $($counts['未验'])"
+    if ($SaveLog) {
+        Write-RunLog check "正常 $($counts['正常'])，提示 $($counts['提示'])，异常 $($counts['异常'])，未验 $($counts['未验'])。"
+        if ($Diagnose) { Export-RunDiagnosis }
+    }
     if ($counts['异常']) {
         Write-Host '请按上方异常提示处理后再检查。正在运行的项目无需重复启动。' -ForegroundColor Red
         exit 1
