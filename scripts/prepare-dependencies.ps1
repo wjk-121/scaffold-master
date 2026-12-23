@@ -23,13 +23,14 @@ function Initialize-FrontendEnvironment($Plan,$Tools,$Id) {
     Write-Host "独立环境可用    $node    $npm"
 }
 
-function Initialize-Dependencies($Plan,$Tools) {
+function Initialize-FrontendPackages($Plan,[switch]$Running) {
     $previous=$env:Path
     Push-Location -LiteralPath (Join-Path $root 'scaffold-vue')
     try {
         $env:Path="$($Plan.prefix);$previous"
         $npm=Join-Path $Plan.prefix 'npm.cmd'
         $lock=(Get-SetupHash (Join-Path $PWD 'package-lock.json') 'SHA256')
+        $manifest=Get-SetupHash (Join-Path $PWD 'package.json') 'SHA256'
         $stamp=Join-Path $root 'runtime\dependencies.json'
         $known=Test-Path -LiteralPath $stamp
         $bad=$false
@@ -37,7 +38,13 @@ function Initialize-Dependencies($Plan,$Tools) {
             $tree=& $npm ls --all --json 2>$null
             $bad=$LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath 'node_modules\.bin\vite.cmd')
         }
-        $bad=$bad -or ($known -and (Read-ProjectRecord $stamp).lock -ne $lock)
+        if ($known) {
+            $saved=Read-ProjectRecord $stamp
+            $bad=$bad -or $saved.lock -ne $lock -or ($saved.manifest -and $saved.manifest -ne $manifest)
+        }
+        if ($Running -and ($bad -or !(Test-Path -LiteralPath 'node_modules'))) {
+            throw '前端正在运行，依赖有变化，请先停止项目再修复 npm 依赖。'
+        }
         if ($bad) {
             if ((Read-SetupInput '依赖损坏或锁文件变化。输入 REPAIR 按锁文件重装 node_modules，其他输入取消') -cne 'REPAIR') { throw '取消' }
         }
@@ -49,8 +56,44 @@ function Initialize-Dependencies($Plan,$Tools) {
             if ((Get-SetupHash (Join-Path $PWD 'package-lock.json') 'SHA256') -ne $lock) { throw '依赖锁文件发生变化' }
         }
         if (!(Test-Path -LiteralPath 'node_modules\.bin\vite.cmd')) { throw '缺少 Vite' }
-        Save-ProjectRecord $stamp @{lock=$lock} -Update:$known
+        if (!$known -or $bad -or !$saved.manifest) { Save-ProjectRecord $stamp @{lock=$lock;manifest=$manifest} -Update:$known }
     } finally { $env:Path=$previous; Pop-Location }
+}
+
+# 同时核对文件相对路径和内容，识别源码删除、改名、资源及 Maven 配置变更。构建产物本身也要匹配。
+function Get-BackendInputs {
+    $base=Join-Path $root 'scaffold-system'
+    $files=@(Get-Item -LiteralPath "$base\pom.xml")
+    foreach ($dir in Get-ChildItem -LiteralPath $base -Directory -Force) {
+        if ($dir.Name -eq '.mvn') { $files+=Get-ChildItem -LiteralPath $dir.FullName -File -Recurse; continue }
+        $pom=Join-Path $dir.FullName 'pom.xml'
+        if (!(Test-Path -LiteralPath $pom)) { continue }
+        $files+=Get-Item -LiteralPath $pom
+        $source=Join-Path $dir.FullName 'src'
+        if (Test-Path -LiteralPath $source) { $files+=Get-ChildItem -LiteralPath $source -File -Recurse }
+    }
+    $entries=foreach ($file in $files | Sort-Object FullName) {
+        $file.FullName.Substring($base.Length)+':'+(Get-SetupHash $file.FullName SHA256)
+    }
+    $hash=[Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes(($entries -join '|')))) }
+    finally { $hash.Dispose() }
+}
+function Initialize-Dependencies($Plan,$Tools,[switch]$Launch,[switch]$FrontendRunning,[switch]$BackendRunning) {
+    Initialize-FrontendPackages $Plan -Running:$FrontendRunning
+    $jar=Join-Path $root 'scaffold-system\scaffold-admin\target\scaffold-admin-0.1.0-SNAPSHOT.jar'
+    $stamp=Join-Path $root 'runtime\backend-build.json'
+    $known=Test-Path -LiteralPath $stamp
+    $inputs=Get-BackendInputs
+    if ($Launch -and $known -and (Test-Path -LiteralPath $jar)) {
+        $record=Read-ProjectRecord $stamp
+        if ($record.inputs -eq $inputs -and $record.jar -eq (Get-SetupHash $jar SHA256)) {
+            Write-Host '后端源码、依赖描述与程序一致，跳过编译。'
+            return
+        }
+    }
+    if ($BackendRunning) { throw '后端构建需要更新，请先停止项目，避免替换正在使用的程序。' }
+    Write-Host '正在构建后端，首次准备依赖可能需要几分钟。'
 
     # 后端和独立迁移工具都走 Maven 缓存，构建时跳过业务测试，避免提前连接数据库。
     foreach ($module in 'scaffold-admin','scaffold-common','scaffold-framework','scaffold-generator','scaffold-system') {
@@ -59,13 +102,18 @@ function Initialize-Dependencies($Plan,$Tools) {
     $argsList=@('-B','-ntp')
     if ($env:SCAFFOLD_OFFLINE -eq '1') { $argsList+='-o' }
     foreach ($job in 'app','migration') {
-        $goal=if ($job -eq 'app') { @('-f','scaffold-system/pom.xml','-DskipTests','package') }
+        $goal=if ($job -eq 'app') { @('-f','scaffold-system/pom.xml','-DskipTests','clean','package') }
               else { @('-f','scripts/migrations.xml','org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies') }
         $output=& $Tools.Maven @argsList @goal 2>$null
         if ($LASTEXITCODE) {
             if ($output -match 'transfer|timeout|Unknown host') { throw 'Maven 网络失败，请核对网络和镜像' }
             if ($output -match 'COMPILATION ERROR') { throw '后端编译失败，请检查源码及 JDK' }
             throw 'Maven 依赖或插件缺失，请核对缓存和仓库'
+        }
+        if ($job -eq 'app') {
+            if ((Get-BackendInputs) -ne $inputs) { throw '构建时源码已变化，请重新执行。' }
+            Save-ProjectRecord $stamp @{inputs=$inputs;jar=(Get-SetupHash $jar SHA256)} -Update:$known
+            if ($Launch) { return }
         }
     }
     if (!(Test-Path -LiteralPath 'scaffold-system\scaffold-admin\target\scaffold-admin-0.1.0-SNAPSHOT.jar') -or !(Get-MySqlDriver)) { throw '缺少后端程序或 JDBC 驱动' }

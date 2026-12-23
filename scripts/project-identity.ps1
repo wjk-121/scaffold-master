@@ -92,7 +92,8 @@ function Get-ProjectOverview([string]$ProjectRoot, [hashtable]$Settings) {
         if (Test-Path -LiteralPath $runtime) {
             $folder = Get-Item -LiteralPath $runtime -Force
             if (!$folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '运行目录异常' }
-            $hasData = @(Get-ChildItem -LiteralPath $runtime -Force | Where-Object { $_.Name -notin 'project-identity.json','progress.json','dependencies.json','initialization.log' }).Count -gt 0
+            # 日志和构建摘要可能在新项目尚未生成配置时就存在，不能因此阻止恢复初始化。
+            $hasData = @(Get-ChildItem -LiteralPath $runtime -Force | Where-Object { $_.Name -notin 'project-identity.json','progress.json','dependencies.json','initialization.log','logs','backend-build.json' }).Count -gt 0
             $view.Runtime = if ($hasData) { '发现运行数据或历史记录' } else { '已有目录，无其他运行数据' }
         }
         $view.Registry = @(Get-ProjectRegistrations $view.Directory)
@@ -236,7 +237,7 @@ function Assert-ProjectLaunch([string]$ProjectRoot, [hashtable]$Settings) {
         # 没有任何登记时，两份连配置一起复制的旧项目无法区分。禁止静默启动副本。
         Write-Host "旧项目尚未登记身份。当前目录 $ProjectRoot" -ForegroundColor Yellow
         Write-Host '确认这是原项目才可连接原数据库。复制副本请取消。可在首次初始化中登记，之后免除此提示。'
-        if ((Read-Host '输入大写 YES 仅允许本次启动，其他输入取消') -cne 'YES') { throw '已取消，未连接数据库。' }
+        if ((Read-SetupInput '输入大写 YES 仅允许本次启动，其他输入取消') -cne 'YES') { throw '已取消，未连接数据库。' }
         return
     }
     $progress=Join-Path $ProjectRoot 'runtime\progress.json'
